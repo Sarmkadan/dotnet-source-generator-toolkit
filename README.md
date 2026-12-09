@@ -2990,6 +2990,78 @@ var finalSnapshot = batchMetrics.GetSnapshot();
 Console.WriteLine($"Batch completed - Average time: {(double)finalSnapshot.Histograms["ProcessEntity"].Sum / finalSnapshot.Histograms["ProcessEntity"].Count:F2}ms");
 ```
 
+## GenerationMetricsCollectorTests
+
+The `GenerationMetricsCollectorTests` class is the xUnit test suite for `GenerationMetricsCollector`. It checks the initial snapshot, how `GenerationStartedEvent` and `GenerationCompletedEvent` update counts, durations and first-start time, how metrics accumulate across several generations, and how `SuccessRate` and `MetricsSnapshot.ToString()` are calculated and formatted. Each test gets a fresh collector from the constructor, so tests do not share state.
+
+### Public Members
+
+- `GenerationMetricsCollectorTests()` - Test class constructor; creates a mocked `ILogger<GenerationMetricsCollector>` and a new `GenerationMetricsCollector`
+- `void GetSnapshot_ShouldReturnInitialMetrics_WhenNoEventsProcessed()` - Verifies that a new collector reports zero counts and durations
+- `void HandleAsync_GenerationStartedEvent_ShouldIncrementTotalGenerations()` - Verifies that a started event increases `TotalGenerations`
+- `void HandleAsync_GenerationStartedEvent_ShouldSetFirstGenerationStart()` - Verifies that a started event sets `FirstGenerationStart`
+- `void HandleAsync_GenerationCompletedEvent_Successful_ShouldUpdateMetrics()` - Verifies that a successful completion updates success and duration metrics
+- `void HandleAsync_GenerationCompletedEvent_Failed_ShouldUpdateMetrics()` - Verifies that a failed completion updates failure and duration metrics
+- `void HandleAsync_MultipleEvents_ShouldAccumulateMetricsCorrectly()` - Verifies totals, durations and success rate across several generations
+- `void SuccessRate_ShouldCalculateCorrectly()` - Verifies that `SuccessRate` is 100% when all generations succeed
+- `void ToString_ShouldReturnFormattedMetrics()` - Verifies the text output of `MetricsSnapshot.ToString()`
+
+### Usage Example
+
+The example below follows the same steps as the tests: create a collector, send started and completed events, then read the snapshot. It uses `NullLogger` instead of a mock.
+
+```csharp
+using DotNetSourceGeneratorToolkit.Events;
+using Microsoft.Extensions.Logging.Abstractions;
+
+// Same setup as the test constructor, with a no-op logger
+var collector = new GenerationMetricsCollector(NullLogger<GenerationMetricsCollector>.Instance);
+
+// First generation: start, then complete successfully
+await collector.HandleAsync(new GenerationStartedEvent
+{
+    RequestId = "request-1",
+    ProjectPath = "/src/MyApp",
+    EntityCount = 2
+});
+
+await collector.HandleAsync(new GenerationCompletedEvent
+{
+    RequestId = "request-1",
+    IsSuccessful = true,
+    FilesGenerated = 10,
+    ExecutionTimeMs = 1500,
+    Errors = new List<string>()
+});
+
+// Second generation: start, then fail
+await collector.HandleAsync(new GenerationStartedEvent
+{
+    RequestId = "request-2",
+    ProjectPath = "/src/MyApp",
+    EntityCount = 1
+});
+
+await collector.HandleAsync(new GenerationCompletedEvent
+{
+    RequestId = "request-2",
+    IsSuccessful = false,
+    FilesGenerated = 0,
+    ExecutionTimeMs = 500,
+    Errors = new List<string> { "Template not found" }
+});
+
+// Read the aggregated metrics
+var snapshot = collector.GetSnapshot();
+
+Console.WriteLine($"Total: {snapshot.TotalGenerations}");                  // 2
+Console.WriteLine($"Successful: {snapshot.SuccessfulGenerations}");        // 1
+Console.WriteLine($"Failed: {snapshot.FailedGenerations}");                // 1
+Console.WriteLine($"Success rate: {snapshot.SuccessRate:F1}%");            // 50.0%
+Console.WriteLine($"Average duration: {snapshot.AverageDurationMs:F2}ms"); // 1000.00ms
+Console.WriteLine(snapshot);
+```
+
 ## IMiddleware
 
 The `IMiddleware` interface defines the contract for middleware components that can inspect, modify, or short-circuit the generation pipeline. Middleware enables extensible request/response processing patterns where each component in the chain can add functionality such as logging, validation, error handling, or custom processing logic before passing control to the next middleware in the pipeline.
