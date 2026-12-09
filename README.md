@@ -20,6 +20,7 @@
 - [Usage Examples](#usage-examples)
 - [API Reference](#api-reference)
 - [BasicExampleJsonExtensions](#basicexamplejsonextensions)
+- [CodeEmitter](#codeemitter)
 - [EcommerceExampleValidation](#ecommerceexamplevalidation)
 - [DateTimeExtensions](#datetimeextensions)
 - [CollectionExtensions](#collectionextensions)
@@ -3834,6 +3835,259 @@ if (specificEntity != null)
 }
 ```
 
+
+## CodeEmitter
+
+The `CodeEmitter` class is the core code generation engine that produces formatted C# source files from structured configuration. It handles the complete emission pipeline: language version directives, nullable context, file headers, `[GeneratedCode]` attributes, using directives, namespace declarations (file-scoped or block-style), class wrappers, and member bodies. The class is designed for use by generator services to ensure consistent, standards-compliant output across all generated artifacts.
+
+### Architecture
+
+`CodeEmitter` operates in two layers:
+
+1. **Static helper methods** - Reusable utilities for common code patterns (file headers, namespace wrapping, class/method/property/field declarations, identifier escaping, type name formatting)
+2. **Instance emitter (`CodeEmitterBuilder` → `CodeEmitter`)** - Builds a complete source file from a validated `Settings` record, ensuring correct ordering and formatting of all file sections
+
+### Output Order
+
+The `Emit()` method produces source files in this deterministic order:
+
+1. `#nullable` directive (if enabled via `GenerationOptions`)
+2. `#langversion` directive (if specified via `GenerationOptions`)
+3. File header comment (author, copyright, optional description)
+4. `[GeneratedCode]` attribute (conditional, controlled by `GenerationOptions`)
+5. `using` directives (in declared order)
+6. Namespace declaration (file-scoped `namespace Ns;` or block-style `namespace Ns { ... }`)
+7. Class declaration (if configured) with XML documentation, `[GeneratedCode]`, base types, and members
+8. Raw members (if no class wrapper) with `[GeneratedCode]` on the first declaration
+
+### Settings Configuration
+
+The `Settings` record (internal, constructed via `CodeEmitterBuilder`) contains:
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `Namespace` | `string` | Target namespace (validated non-empty) |
+| `Usings` | `IReadOnlyList<string>` | Using directive namespaces, emitted as `using X;` |
+| `Options` | `GenerationOptions` | Controls nullable, langversion, namespace style, indent size, header/attribute emission |
+| `Class` | `ClassSettings?` | Optional class wrapper; when null, members emit directly in namespace |
+| `Members` | `IReadOnlyList<string>` | Member declarations or raw code snippets |
+| `Author` | `string` | Author text for header comment |
+| `Description` | `string?` | Optional description for header comment |
+| `GeneratorName` | `string` | Generator name for `[GeneratedCode]` attribute |
+| `GeneratorVersion` | `string` | Generator version for `[GeneratedCode]` attribute |
+
+`ClassSettings` record:
+| Property | Type | Description |
+|----------|------|-------------|
+| `Name` | `string` | Class name |
+| `Modifiers` | `string` | Space-separated modifiers (e.g., `"public sealed"`) |
+| `BaseTypes` | `IReadOnlyList<string>` | Base classes and interfaces |
+| `Documentation` | `string?` | Optional single-line XML summary |
+
+### CodeEmitterBuilder Usage
+
+```csharp
+using DotNetSourceGeneratorToolkit.Services;
+using DotNetSourceGeneratorToolkit.Domain;
+
+var options = new GenerationOptions
+{
+    NullableContext = NullableContext.Enable,
+    NamespaceStyle = NamespaceStyle.FileScoped,
+    IndentSize = 4,
+    EmitGeneratedCodeAttribute = true,
+    EmitFileHeader = true
+};
+
+var source = new CodeEmitterBuilder()
+    .WithOptions(options)
+    .WithNamespace("MyApp.Generated")
+    .WithUsings("System", "System.Collections.Generic", "System.Linq")
+    .WithHeader("Vladyslav Zaiets | https://sarmkadan.com", "Generated repository for Product")
+    .WithGenerator("DotNetSourceGeneratorToolkit", "1.0.0")
+    .WithClass("ProductRepository", "public sealed", new[] { "IProductRepository" }, "Repository implementation for Product entity")
+    .WithMember("public Task<Product?> GetByIdAsync(int id) { /* implementation */ }")
+    .WithMember("public Task<IReadOnlyList<Product>> GetAllAsync() { /* implementation */ }")
+    .Build()
+    .Emit();
+
+Console.WriteLine(source);
+```
+
+**Output:**
+```csharp
+#nullable enable
+// =============================================================================
+// Author: Vladyslav Zaiets | https://sarmkadan.com
+// CTO & Software Architect
+// Generated repository for Product
+// =============================================================================
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace MyApp.Generated;
+
+[GeneratedCode("DotNetSourceGeneratorToolkit", "1.0.0")]
+public sealed class ProductRepository : IProductRepository
+{
+    public Task<Product?> GetByIdAsync(int id) { /* implementation */ }
+
+    public Task<IReadOnlyList<Product>> GetAllAsync() { /* implementation */ }
+}
+```
+
+### Static Helper Methods
+
+`CodeEmitter` provides a comprehensive set of static methods for ad-hoc code generation without the full builder pipeline:
+
+#### File Headers
+```csharp
+// Standard header with author
+string header = CodeEmitter.GenerateFileHeader();
+// With custom author and description
+string header = CodeEmitter.GenerateFileHeader("Author Name", "File description");
+// Using GenerationOptions for consistent formatting
+string header = CodeEmitter.GenerateFileHeader(options, "Author Name", "File description");
+```
+
+#### Namespace Wrapping
+```csharp
+// Block-style namespace (default)
+string wrapped = CodeEmitter.WrapInNamespace("MyApp.Domain", classCode);
+// File-scoped namespace via GenerationOptions
+string wrapped = CodeEmitter.WrapInNamespace(options, "MyApp.Domain", classCode);
+```
+
+#### Class Declaration
+```csharp
+string classCode = CodeEmitter.GenerateClassDeclaration(
+    className: "ProductRepository",
+    modifiers: "public sealed",
+    baseTypes: new[] { "IProductRepository", "IDisposable" },
+    documentation: "Repository implementation for Product entity",
+    body: memberCode,
+    indentLevel: 1
+);
+```
+
+#### Method Declaration
+```csharp
+string methodCode = CodeEmitter.GenerateMethodDeclaration(
+    methodName: "GetByIdAsync",
+    returnType: "Task<Product?>",
+    parameters: "int id",
+    modifiers: "public async",
+    documentation: "Retrieves a product by its identifier",
+    body: "return await _context.Products.FindAsync(id);",
+    indentLevel: 2
+);
+```
+
+#### Property Declaration
+```csharp
+string propertyCode = CodeEmitter.GeneratePropertyDeclaration(
+    propertyType: "IProductRepository",
+    propertyName: "Repository",
+    accessors: "get;",
+    modifiers: "public",
+    documentation: "Gets the underlying repository",
+    indentLevel: 2
+);
+```
+
+#### Field Declaration
+```csharp
+string fieldCode = CodeEmitter.GenerateFieldDeclaration(
+    fieldType: "readonly DbContext",
+    fieldName: "_context",
+    initializer: "new DbContext()",
+    modifiers: "private readonly",
+    indentLevel: 2
+);
+```
+
+#### Variable Declaration
+```csharp
+string variableCode = CodeEmitter.GenerateVariableDeclaration(
+    variableType: "var",
+    variableName: "products",
+    initializer: "await repository.GetAllAsync()",
+    indentLevel: 2
+);
+```
+
+#### Comments and Strings
+```csharp
+string comment = CodeEmitter.GenerateComment("This is a single-line comment", indentLevel: 1);
+string multiLine = CodeEmitter.GenerateMultilineString(new[] { "Line 1", "Line 2", "Line 3" }, indentLevel: 1);
+```
+
+#### Identifier Escaping
+```csharp
+// Escapes C# keywords and invalid identifiers with @ prefix
+string escaped = CodeEmitter.EscapeIdentifier("class");      // "@class"
+string escaped = CodeEmitter.EscapeIdentifier("123invalid"); // "@123invalid"
+string escaped = CodeEmitter.EscapeIdentifier("validName");  // "validName"
+```
+
+#### Type Name Formatting
+```csharp
+// Normalizes type names using Roslyn parsing with fallback
+string formatted = CodeEmitter.FormatTypeName("List<int>");           // "List<int>"
+string formatted = CodeEmitter.FormatTypeName("Dictionary<string, int>"); // "Dictionary<string, int>"
+string formatted = CodeEmitter.FormatTypeName("MyNamespace.MyClass"); // "MyNamespace.MyClass"
+string formatted = CodeEmitter.FormatTypeName("int");                 // "int" (alias preserved)
+
+// For use as identifiers (escapes keywords in generic arguments)
+string forIdentifier = CodeEmitter.FormatTypeNameForIdentifier("List<class>"); // "List<@class>"
+
+// Escapes all identifiers within a type name
+string escaped = CodeEmitter.EscapeTypeNameIdentifiers("Dictionary<class, struct>"); // "Dictionary<@class, @struct>"
+```
+
+#### Complete Source File Generation (Convenience Method)
+```csharp
+string source = CodeEmitter.GenerateSourceFile(
+    options: options,
+    @namespace: "MyApp.Generated",
+    code: memberCode,
+    additionalUsings: new[] { "System.Threading.Tasks" },
+    author: "Vladyslav Zaiets | https://sarmkadan.com",
+    description: "Generated repository",
+    generatorName: "DotNetSourceGeneratorToolkit",
+    generatorVersion: "1.0.0"
+);
+```
+
+### GenerationOptions Integration
+
+`CodeEmitter` respects the following `GenerationOptions` properties:
+
+| Option | Effect |
+|--------|--------|
+| `NullableContext` | Emits `#nullable enable` / `#nullable disable` / none |
+| `LangVersion` | Emits `#langversion:X.Y` directive |
+| `NamespaceStyle` | `FileScoped` → `namespace Ns;` ; `BlockScoped` → `namespace Ns { ... }` |
+| `IndentSize` | Spaces per indent level (default 4) |
+| `EmitGeneratedCodeAttribute` | Controls `[GeneratedCode]` attribute emission |
+| `EmitFileHeader` | Controls file header comment emission |
+| `GeneratedCodeAttributeMode` | `Always`, `Conditional` (with `#if GENERATED_CODE`), `Never` |
+
+### Indentation
+
+All static methods accept an `indentLevel` parameter (0 = no indent, 1 = 4 spaces, 2 = 8 spaces, etc.). The instance emitter uses `Options.IndentSize` for consistent indentation throughout the generated file.
+
+### Error Handling
+
+- `ArgumentNullException` thrown for null required parameters (`namespace`, `options`, `identifier`, `typeName`)
+- `ArgumentException` thrown for empty namespace
+- Roslyn parsing failures in `FormatTypeName` fall back to heuristic formatting (generic arity, nested types, global namespace)
+- Invalid identifiers are escaped rather than throwing
+
+### Thread Safety
+
+`CodeEmitter` instances are immutable after construction. Static methods are pure functions. `CodeEmitterBuilder` is not thread-safe; use one builder per emission.
 
 ## EcommerceExampleValidation
 
