@@ -17,11 +17,191 @@ namespace DotNetSourceGeneratorToolkit.Services;
 
 /// <summary>
 /// Helper class for generating C# code with consistent formatting and structure.
-/// Provides reusable methods for creating common code patterns like file headers,
-/// namespace wrappers, and usings declarations.
+/// Provides reusable static methods for common code patterns (file headers, namespace
+/// wrappers, usings declarations) and, through <see cref="CodeEmitterBuilder"/>, an
+/// instance that emits a complete source file from a validated configuration.
 /// </summary>
-internal static class CodeEmitter
+internal sealed class CodeEmitter
 {
+    private readonly Settings _settings;
+
+    /// <summary>
+    /// Creates an emitter from an already validated configuration.
+    /// Use <see cref="CodeEmitterBuilder"/> rather than calling this directly.
+    /// </summary>
+    /// <param name="settings">The validated emission settings.</param>
+    internal CodeEmitter(Settings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        _settings = settings;
+    }
+
+    /// <summary>
+    /// Immutable configuration consumed by <see cref="CodeEmitter"/>.
+    /// </summary>
+    /// <param name="Namespace">Target namespace (already validated).</param>
+    /// <param name="Usings">Using directive namespaces, emitted in order as <c>using X;</c>.</param>
+    /// <param name="Options">Nullable context, namespace style, indentation, header and attribute options.</param>
+    /// <param name="Class">Optional class wrapper; when null, members are emitted directly into the namespace.</param>
+    /// <param name="Members">Member or raw code snippets.</param>
+    /// <param name="Author">Author text used by the header comment.</param>
+    /// <param name="Description">Optional description used by the header comment.</param>
+    /// <param name="GeneratorName">Generator name used by the [GeneratedCode] attribute.</param>
+    /// <param name="GeneratorVersion">Generator version used by the [GeneratedCode] attribute.</param>
+    internal sealed record Settings(
+        string Namespace,
+        IReadOnlyList<string> Usings,
+        GenerationOptions Options,
+        ClassSettings? Class,
+        IReadOnlyList<string> Members,
+        string Author,
+        string? Description,
+        string GeneratorName,
+        string GeneratorVersion);
+
+    /// <summary>
+    /// Class wrapper settings used when a <see cref="Settings"/> declares a class.
+    /// </summary>
+    /// <param name="Name">Class name.</param>
+    /// <param name="Modifiers">Space-separated modifiers, e.g. "public sealed".</param>
+    /// <param name="BaseTypes">Base types and interfaces.</param>
+    /// <param name="Documentation">Optional single-line XML summary.</param>
+    internal sealed record ClassSettings(
+        string Name,
+        string Modifiers,
+        IReadOnlyList<string> BaseTypes,
+        string? Documentation);
+
+    /// <summary>
+    /// Emits the complete source file described by this emitter's configuration.
+    /// Output order: langversion, nullable, header, [GeneratedCode], usings, namespace.
+    /// </summary>
+    /// <returns>The formatted source file.</returns>
+    public string Emit()
+    {
+        var options = _settings.Options;
+        var lines = new List<string>();
+
+        var langVersionDirective = options.GetLangVersionDirective();
+        if (!string.IsNullOrEmpty(langVersionDirective))
+        {
+            lines.Add(langVersionDirective);
+        }
+
+        var nullableDirective = options.GetNullableDirective();
+        if (!string.IsNullOrEmpty(nullableDirective))
+        {
+            lines.Add(nullableDirective);
+        }
+
+        var header = options.GetHeaderComment(_settings.Author, _settings.Description ?? string.Empty);
+        if (!string.IsNullOrEmpty(header))
+        {
+            lines.Add(header);
+        }
+
+        lines.Add(string.Join(Environment.NewLine, _settings.Usings.Select(u => "using " + u + ";")));
+        lines.Add(string.Empty);
+        lines.Add(EmitNamespace());
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private string EmitNamespace()
+    {
+        var ns = _settings.Namespace;
+
+        if (_settings.Options.NamespaceStyle == NamespaceStyle.FileScoped)
+        {
+            return "namespace " + ns + ";" + Environment.NewLine + EmitBody(0);
+        }
+
+        return "namespace " + ns + Environment.NewLine +
+               "{" + Environment.NewLine +
+               EmitBody(1) + Environment.NewLine +
+               "}";
+    }
+
+    private string EmitBody(int classLevel)
+    {
+        if (_settings.Class is not null)
+        {
+            return EmitClass(_settings.Class, classLevel);
+        }
+
+        // Raw members: the [GeneratedCode] attribute applies to the first declaration in the snippet.
+        if (_settings.Members.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(Environment.NewLine, GeneratedCodeLines(string.Empty).Concat(_settings.Members));
+    }
+
+    /// <summary>
+    /// Returns the [GeneratedCode] attribute as indented lines, or none when the options disable it.
+    /// Preprocessor directives (conditional mode) stay at column 0.
+    /// </summary>
+    private IEnumerable<string> GeneratedCodeLines(string indent)
+    {
+        var text = _settings.Options.GetGeneratedCodeAttribute(_settings.GeneratorName, _settings.GeneratorVersion);
+
+        foreach (var rawLine in text.Split('\n'))
+        {
+            var line = rawLine.TrimEnd('\r');
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            yield return line.StartsWith('#') ? line : indent + line;
+        }
+    }
+
+    private string EmitClass(ClassSettings cls, int level)
+    {
+        var indent = Indent(level);
+        var memberIndent = Indent(level + 1);
+        var lines = new List<string>();
+
+        if (!string.IsNullOrWhiteSpace(cls.Documentation))
+        {
+            lines.Add(indent + "/// <summary>");
+            lines.Add(indent + "/// " + cls.Documentation);
+            lines.Add(indent + "/// </summary>");
+        }
+
+        var declaration = indent + cls.Modifiers + " class " + cls.Name;
+        if (cls.BaseTypes.Count > 0)
+        {
+            declaration += " : " + string.Join(", ", cls.BaseTypes.Select(FormatTypeName));
+        }
+
+        lines.AddRange(GeneratedCodeLines(indent));
+        lines.Add(declaration);
+        lines.Add(indent + "{");
+
+        for (var i = 0; i < _settings.Members.Count; i++)
+        {
+            if (i > 0)
+            {
+                lines.Add(string.Empty);
+            }
+
+            foreach (var rawLine in _settings.Members[i].Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                lines.Add(string.IsNullOrWhiteSpace(line) ? string.Empty : memberIndent + line);
+            }
+        }
+
+        lines.Add(indent + "}");
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private string Indent(int level) => new string(' ', level * _settings.Options.IndentSize);
+
     /// <summary>
     /// Generates the standard file header with author information and copyright.
     /// </summary>
@@ -568,45 +748,18 @@ internal static class CodeEmitter
         ArgumentNullException.ThrowIfNull(options);
         ArgumentException.ThrowIfNullOrEmpty(@namespace);
 
-        var lines = new List<string>();
+        var builder = new CodeEmitterBuilder()
+            .WithOptions(options)
+            .WithNamespace(@namespace)
+            .WithUsings(additionalUsings ?? Array.Empty<string>())
+            .WithHeader(author, description)
+            .WithGenerator(generatorName, generatorVersion);
 
-        // Add language version directive if specified
-        var langVersionDirective = options.GetLangVersionDirective();
-        if (!string.IsNullOrEmpty(langVersionDirective))
+        if (!string.IsNullOrEmpty(code))
         {
-            lines.Add(langVersionDirective);
+            builder.WithMember(code);
         }
 
-        // Add nullable directive
-        var nullableDirective = options.GetNullableDirective();
-        if (!string.IsNullOrEmpty(nullableDirective))
-        {
-            lines.Add(nullableDirective);
-        }
-
-        // Add header comment
-        var header = options.GetHeaderComment(author, description);
-        if (!string.IsNullOrEmpty(header))
-        {
-            lines.Add(header);
-        }
-
-        // Add [GeneratedCode] attribute if enabled
-        var generatedCodeAttribute = options.GetGeneratedCodeAttribute(generatorName, generatorVersion);
-        if (!string.IsNullOrEmpty(generatedCodeAttribute))
-        {
-            lines.Add(generatedCodeAttribute);
-        }
-
-        // Add usings
-        var usings = GenerateUsings(additionalUsings);
-        lines.Add(usings);
-        lines.Add(string.Empty);
-
-        // Add namespace wrapper
-        var namespacedCode = WrapInNamespace(options, @namespace, code);
-        lines.Add(namespacedCode);
-
-        return string.Join(Environment.NewLine, lines);
+        return builder.Build().Emit();
     }
 }
