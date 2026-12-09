@@ -27,6 +27,7 @@
 - [TypeExtensions](#typeextensions)
 - [ReflectionHelper](#reflectionhelper)
 - [FormatterFactory](#formatterfactory)
+- [IOutputFormatter](#ioutputformatter)
 - [PathHelper](#pathhelper)
 - [StringValidator](#stringvalidator)
 - [FilePathValidator](#filepathvalidator)
@@ -2176,6 +2177,49 @@ Console.WriteLine($"YAML format available: {hasYaml}");
 // Create the newly registered formatter
 IOutputFormatter yamlFormatter = formatterFactory.Create("yaml");
 Console.WriteLine($"Created custom formatter: {yamlFormatter.GetType().Name}");
+```
+
+## IOutputFormatter
+
+The `IOutputFormatter` interface is the contract every output format implements. It turns a sequence of `GenerationResult` values into a string, or writes that string to a file, and exposes the file extension and display name of the format. `FormatterFactory` creates instances of these implementations by format name.
+
+### Public Members
+
+- `string Format(IEnumerable<GenerationResult> results)` - Renders the results as a string in the format's representation. Enumerates `results` once; an empty sequence produces a valid, header-only or empty-summary document rather than throwing.
+- `Task FormatToFileAsync(IEnumerable<GenerationResult> results, string filePath)` - Calls `Format` and writes the output to `filePath` as UTF-8 text, replacing any existing file. Throws the usual `IOException` / `UnauthorizedAccessException` if the file cannot be written.
+- `string FileExtension { get; }` - Extension including the leading dot (for example `.json`)
+- `string FormatName { get; }` - Human-readable format name (for example `JSON`)
+
+### Supported Output Formats
+
+The toolkit ships four built-in formatters. The format names below are the keys accepted by `FormatterFactory.Create` (matched case-insensitively):
+
+| Format name | Class | `FormatName` | `FileExtension` | Output shape |
+|-------------|-------|--------------|-----------------|--------------|
+| `csv` | `CsvOutputFormatter` | `CSV` | `.csv` | Comma-delimited table: one header row, then one row per result with entity name, generator type, status, output file path, generated code length, execution time (ms), and error message. Fields containing delimiters or quotes are escaped. |
+| `json` | `JsonOutputFormatter` | `JSON` | `.json` | Indented, camelCase JSON object with a `metadata` block (`generatedAt` in UTC, `resultCount`, `successCount`, `failureCount`) and a `results` array. Null values are omitted. |
+| `xml` | `XmlOutputFormatter` | `XML` | `.xml` | Indented UTF-8 XML document rooted at `GenerationResults`, with `timestamp` and `resultCount` attributes, a `Metadata` element holding success/failure counts, and a `Results` element with one `Result` per item. |
+| `text` | `TextOutputFormatter` | `Text` | `.txt` | Human-readable summary: totals and generation timestamp (UTC), followed by results grouped by status with entity, generator, output file, code size, execution time, and error (when present). |
+
+Formats are matched by name, so `"JSON"`, `"json"` and `"Json"` all resolve to the same formatter.
+
+### Usage Example
+
+```csharp
+using DotNetSourceGeneratorToolkit.Formatters;
+using DotNetSourceGeneratorToolkit.Domain;
+
+var factory = new FormatterFactory();
+IEnumerable<GenerationResult> results = GetResults(); // your generation results
+
+// Render to a string
+IOutputFormatter csv = factory.Create("csv");
+string csvText = csv.Format(results);
+
+// Write to a file using the formatter's extension
+IOutputFormatter json = factory.Create("json");
+await json.FormatToFileAsync(results, $"report{json.FileExtension}");
+Console.WriteLine($"Wrote {json.FormatName} report");
 ```
 
 ## PathHelper
