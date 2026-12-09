@@ -3221,6 +3221,102 @@ var context = new MiddlewareContext
 await middlewarePipeline.ExecuteAsync(context);
 ```
 
+## IMiddlewarePipeline
+
+The `IMiddlewarePipeline` interface defines the contract for managing and executing a composable middleware pipeline. It provides a fluent API for registering middleware components and executing the assembled pipeline with a given context. This interface enables flexible middleware composition using the chain-of-responsibility pattern, supporting both type-based registration (via DI container), instance-based registration, and inline delegate-based middleware.
+
+### Public Members
+
+- `IMiddlewarePipeline Use<TMiddleware>()` - Registers a middleware type to be instantiated from the DI container and executed in order
+- `IMiddlewarePipeline Use(IMiddleware middleware)` - Registers a middleware instance directly
+- `IMiddlewarePipeline Use(Func<MiddlewareContext, MiddlewareDelegate, Task> handler)` - Registers an inline middleware using a delegate
+- `Task ExecuteAsync(MiddlewareContext context)` - Executes the assembled pipeline with the given context
+- `int MiddlewareCount` - Gets the count of registered middleware in the pipeline
+
+### Usage Example
+
+```csharp
+using DotNetSourceGeneratorToolkit.Middleware;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+// Configure dependency injection
+var services = new ServiceCollection();
+services.AddLogging(builder => builder.AddConsole());
+services.AddTransient<LoggingMiddleware>();
+services.AddTransient<ValidationMiddleware>();
+
+var serviceProvider = services.BuildServiceProvider();
+
+// Create middleware pipeline
+var pipeline = new MiddlewarePipeline(serviceProvider, 
+    serviceProvider.GetRequiredService<ILogger<MiddlewarePipeline>>());
+
+// Add middleware components using fluent API
+pipeline.Use<LoggingMiddleware>()
+        .Use<ValidationMiddleware>()
+        .Use(async (context, next) =>
+        {
+            Console.WriteLine("Inline middleware executing");
+            await next(context);
+            Console.WriteLine("Inline middleware completed");
+        });
+
+// Create and execute pipeline context
+var context = new MiddlewareContext
+{
+    RequestId = Guid.NewGuid().ToString(),
+    ProjectInfo = new Domain.ProjectInfo
+    {
+        ProjectName = "MyProject",
+        Entities = new List<Entity> { /* your entities */ }
+    }
+};
+
+// Execute the pipeline
+await pipeline.ExecuteAsync(context);
+```
+
+### Middleware Registration Methods
+
+The interface supports three registration approaches:
+
+**Type-based registration (DI container):**
+```csharp
+pipeline.Use<LoggingMiddleware>()
+        .Use<ValidationMiddleware>()
+        .Use<ErrorHandlingMiddleware>();
+```
+
+**Instance-based registration:**
+```csharp
+pipeline.Use(new LoggingMiddleware())
+        .Use(new ValidationMiddleware());
+```
+
+**Inline delegate registration:**
+```csharp
+pipeline.Use(async (context, next) =>
+{
+    // Pre-processing logic
+    Console.WriteLine($"Request {context.RequestId} started");
+    
+    await next(context);
+    
+    // Post-processing logic
+    Console.WriteLine($"Request {context.RequestId} completed");
+});
+```
+
+### Pipeline Execution Flow
+
+When `ExecuteAsync` is called, the pipeline builds a chain of responsibility by wrapping each middleware around the next one in reverse registration order. Each middleware receives the context and a delegate to invoke the next middleware. Middleware can:
+
+1. **Pre-process** - Execute logic before calling `next(context)`
+2. **Post-process** - Execute logic after `next(context)` returns
+3. **Short-circuit** - Call `context.ShortCircuit()` to stop further processing
+4. **Handle errors** - Catch exceptions and add errors to context
+
 ## IBatchProcessor
 
 The `IBatchProcessor<T>` interface defines a contract for processing items in batches with comprehensive error handling, progress tracking, and performance monitoring. It enables efficient processing of large collections while providing detailed feedback about each item's processing status, execution time, and any errors encountered. This is particularly useful for code generation scenarios where you need to process multiple entities, files, or generation tasks in parallel with proper resource management.
