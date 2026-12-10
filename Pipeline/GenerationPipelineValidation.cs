@@ -8,7 +8,7 @@
 namespace DotNetSourceGeneratorToolkit.Pipeline;
 
 /// <summary>
-/// Provides validation helpers for <see cref="GenerationPipeline"/> instances.
+/// Provides validation helpers for <see cref="PipelineResult"/> instances.
 /// Validates pipeline state including execution results, error messages, and timestamps.
 /// </summary>
 internal static class GenerationPipelineValidation
@@ -19,7 +19,7 @@ internal static class GenerationPipelineValidation
     /// <param name="value">The pipeline instance to validate</param>
     /// <returns>A list of human-readable validation problems; empty if valid</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="value"/> is null</exception>
-    public static IReadOnlyList<string> Validate(this GenerationPipeline value)
+    public static IReadOnlyList<string> Validate(this PipelineResult value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
@@ -103,7 +103,7 @@ internal static class GenerationPipelineValidation
     /// <param name="value">The pipeline instance to check</param>
     /// <returns>True if the pipeline is valid; otherwise false</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="value"/> is null</exception>
-    public static bool IsValid(this GenerationPipeline value)
+    public static bool IsValid(this PipelineResult value)
     {
         ArgumentNullException.ThrowIfNull(value);
         return Validate(value).Count == 0;
@@ -116,7 +116,7 @@ internal static class GenerationPipelineValidation
     /// <param name="value">The pipeline instance to validate</param>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="value"/> is null</exception>
     /// <exception cref="ArgumentException">Thrown if validation fails, containing all error messages</exception>
-    public static void EnsureValid(this GenerationPipeline value)
+    public static void EnsureValid(this PipelineResult value)
     {
         ArgumentNullException.ThrowIfNull(value);
 
@@ -125,7 +125,7 @@ internal static class GenerationPipelineValidation
         if (errors.Count > 0)
         {
             throw new ArgumentException(
-                $"GenerationPipeline validation failed:{Environment.NewLine}- {string.Join($"{Environment.NewLine}- ", errors)}");
+                $"PipelineResult validation failed:{Environment.NewLine}- {string.Join($"{Environment.NewLine}- ", errors)}");
         }
     }
 }

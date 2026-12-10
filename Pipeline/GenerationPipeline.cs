@@ -46,36 +46,6 @@ public sealed partial class GenerationPipeline
     }
 
     /// <summary>
-    /// Gets a value indicating whether the last execution was successful.
-    /// </summary>
-    public bool IsSuccessful { get; private set; }
-
-    /// <summary>
-    /// Gets the number of entities found during the last execution.
-    /// </summary>
-    public int EntitiesFound { get; private set; }
-
-    /// <summary>
-    /// Gets the number of files generated during the last execution.
-    /// </summary>
-    public int GeneratedFiles { get; private set; }
-
-    /// <summary>
-    /// Gets the number of files successfully written during the last execution.
-    /// </summary>
-    public int FilesWritten { get; private set; }
-
-    /// <summary>
-    /// Gets the error message if the execution failed.
-    /// </summary>
-    public string? ErrorMessage { get; private set; }
-
-    /// <summary>
-    /// Gets the timestamp when the pipeline was last executed.
-    /// </summary>
-    public DateTime ExecutedAt { get; private set; }
-
-    /// <summary>
     /// Execute the complete generation pipeline for a project.
     /// </summary>
     public async Task<PipelineResult> ExecuteAsync(
@@ -98,6 +68,7 @@ public sealed partial class GenerationPipeline
             if (projectInfo.Entities.Count == 0)
             {
                 LoggerMessages.NoEntitiesFound(_logger);
+                result.IsSuccessful = true;
                 return result;
             }
 
@@ -119,19 +90,17 @@ public sealed partial class GenerationPipeline
             LoggerMessages.FileWritingCompleted(_logger, written);
 
             stopwatch.Stop();
-            IsSuccessful = true;
-            EntitiesFound = projectInfo.Entities.Count;
-            GeneratedFiles = generationResults.Count();
-            FilesWritten = written;
-            ExecutedAt = DateTime.UtcNow;
-            LoggerMessages.PipelineCompletedSuccessfully(_logger, stopwatch.ElapsedMilliseconds, EntitiesFound, GeneratedFiles);
+            result.IsSuccessful = true;
+            result.FilesWritten = written;
+            result.ExecutedAt = DateTime.UtcNow;
+            LoggerMessages.PipelineCompletedSuccessfully(_logger, stopwatch.ElapsedMilliseconds, result.EntitiesFound, result.GeneratedFiles);
         }
         catch (Exception ex)
         {
             stopwatch.Stop();
-            IsSuccessful = false;
-            ErrorMessage = ex.Message;
-            ExecutedAt = DateTime.UtcNow;
+            result.IsSuccessful = false;
+            result.ErrorMessage = ex.Message;
+            result.ExecutedAt = DateTime.UtcNow;
             LoggerMessages.PipelineExecutionFailed(_logger, stopwatch.ElapsedMilliseconds, ex);
         }
 
