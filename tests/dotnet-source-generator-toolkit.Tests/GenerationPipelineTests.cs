@@ -113,6 +113,109 @@ public sealed class GenerationPipelineTests
         _generatorServiceMock.Verify(s => s.GenerateAllAsync(It.IsAny<ProjectInfo>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_WithGeneratorFilter_WritesOnlyRequestedGenerators()
+    {
+        // Arrange
+        const string outputPath = "/out";
+        var projectInfo = CreateProjectInfo("Customer");
+        var generated = CreateResultsForAllGenerators();
+
+        _generatorServiceMock.Setup(s => s.AnalyzeProjectAsync(It.IsAny<string>())).ReturnsAsync(projectInfo);
+        _generatorServiceMock.Setup(s => s.GenerateAllAsync(projectInfo)).ReturnsAsync(generated);
+        _fileSystemServiceMock.Setup(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await _pipeline.ExecuteAsync("/project", outputPath, ["repository", "MAPPER"]);
+
+        // Assert
+        result.IsSuccessful.Should().BeTrue();
+        result.GeneratedFiles.Should().Be(2);
+        result.FilesWritten.Should().Be(2);
+
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "CustomerRepository.g.cs"), "repo"), Times.Once);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "CustomerMapper.g.cs"), "mapper"), Times.Once);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "CustomerValidator.g.cs"), It.IsAny<string>()), Times.Never);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithNullGeneratorTypes_WritesAllGenerators()
+    {
+        // Arrange
+        const string outputPath = "/out";
+        var projectInfo = CreateProjectInfo("Customer");
+
+        _generatorServiceMock.Setup(s => s.AnalyzeProjectAsync(It.IsAny<string>())).ReturnsAsync(projectInfo);
+        _generatorServiceMock.Setup(s => s.GenerateAllAsync(projectInfo)).ReturnsAsync(CreateResultsForAllGenerators());
+        _fileSystemServiceMock.Setup(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await _pipeline.ExecuteAsync("/project", outputPath, generatorTypes: null);
+
+        // Assert
+        result.IsSuccessful.Should().BeTrue();
+        result.GeneratedFiles.Should().Be(3);
+        result.FilesWritten.Should().Be(3);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithEmptyGeneratorTypes_WritesAllGenerators()
+    {
+        // Arrange
+        const string outputPath = "/out";
+        var projectInfo = CreateProjectInfo("Customer");
+
+        _generatorServiceMock.Setup(s => s.AnalyzeProjectAsync(It.IsAny<string>())).ReturnsAsync(projectInfo);
+        _generatorServiceMock.Setup(s => s.GenerateAllAsync(projectInfo)).ReturnsAsync(CreateResultsForAllGenerators());
+        _fileSystemServiceMock.Setup(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await _pipeline.ExecuteAsync("/project", outputPath, []);
+
+        // Assert
+        result.IsSuccessful.Should().BeTrue();
+        result.GeneratedFiles.Should().Be(3);
+        result.FilesWritten.Should().Be(3);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithUnknownGeneratorName_ReturnsFailedResultListingValidValues()
+    {
+        // Arrange
+        const string outputPath = "/out";
+        var projectInfo = CreateProjectInfo("Customer");
+
+        _generatorServiceMock.Setup(s => s.AnalyzeProjectAsync(It.IsAny<string>())).ReturnsAsync(projectInfo);
+        _generatorServiceMock.Setup(s => s.GenerateAllAsync(projectInfo)).ReturnsAsync(CreateResultsForAllGenerators());
+
+        // Act
+        var result = await _pipeline.ExecuteAsync("/project", outputPath, ["Repository", "Bogus"]);
+
+        // Assert
+        result.IsSuccessful.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("Bogus");
+        result.ErrorMessage.Should().Contain("Repository, Mapper, Validator, Serializer, DataTransferObject, Service, Controller");
+        result.GeneratedFiles.Should().Be(0);
+        result.FilesWritten.Should().Be(0);
+
+        _generatorServiceMock.Verify(s => s.AnalyzeProjectAsync(It.IsAny<string>()), Times.Never);
+        _generatorServiceMock.Verify(s => s.GenerateAllAsync(It.IsAny<ProjectInfo>()), Times.Never);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    private static List<GenerationResult> CreateResultsForAllGenerators()
+    {
+        return
+        [
+            new() { GeneratorType = GeneratorType.Repository, OutputFilePath = "CustomerRepository.g.cs", GeneratedCode = "repo" },
+            new() { GeneratorType = GeneratorType.Mapper, OutputFilePath = "CustomerMapper.g.cs", GeneratedCode = "mapper" },
+            new() { GeneratorType = GeneratorType.Validator, OutputFilePath = "CustomerValidator.g.cs", GeneratedCode = "validator" },
+        ];
+    }
+
     private static ProjectInfo CreateProjectInfo(params string[] entityNames)
     {
         var projectInfo = new ProjectInfo();

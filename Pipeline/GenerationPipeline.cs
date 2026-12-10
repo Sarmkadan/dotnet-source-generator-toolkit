@@ -48,6 +48,10 @@ public sealed partial class GenerationPipeline
     /// <summary>
     /// Execute the complete generation pipeline for a project.
     /// </summary>
+    /// <param name="generatorTypes">
+    /// Generator names to keep (matched case-insensitively against <see cref="GeneratorType"/>).
+    /// Null or empty keeps all generators. An unknown name fails the run with an error result before analysis starts.
+    /// </param>
     public async Task<PipelineResult> ExecuteAsync(
         string projectPath,
         string? outputPath = null,
@@ -60,6 +64,8 @@ public sealed partial class GenerationPipeline
         try
         {
             LoggerMessages.StartingGenerationPipeline(_logger, projectPath);
+
+            var requestedGenerators = ParseGeneratorTypes(generatorTypes);
 
             // Phase 1: Analyze project
             var projectInfo = await _generatorService.AnalyzeProjectAsync(projectPath);
@@ -75,10 +81,12 @@ public sealed partial class GenerationPipeline
             LoggerMessages.AnalyzeProjectCompleted(_logger, projectInfo.Entities.Count);
 
             // Phase 2: Generate code
-            var generationResults = await _generatorService.GenerateAllAsync(projectInfo);
-            result.GeneratedFiles = generationResults.Count();
+            var generationResults = (await _generatorService.GenerateAllAsync(projectInfo))
+                .Where(r => requestedGenerators is null || requestedGenerators.Contains(r.GeneratorType))
+                .ToList();
+            result.GeneratedFiles = generationResults.Count;
 
-            LoggerMessages.CodeGenerationCompleted(_logger, generationResults.Count());
+            LoggerMessages.CodeGenerationCompleted(_logger, generationResults.Count);
 
             // Phase 3: Write results (unless dry-run)
             int written = 0;
@@ -105,6 +113,43 @@ public sealed partial class GenerationPipeline
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Maps requested generator names to <see cref="GeneratorType"/> values, ignoring case.
+    /// Returns null when no names were requested, meaning all generators.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A name does not match any <see cref="GeneratorType"/> value.</exception>
+    private static HashSet<GeneratorType>? ParseGeneratorTypes(IEnumerable<string>? names)
+    {
+        if (names is null)
+            return null;
+
+        var requested = names.ToList();
+        if (requested.Count == 0)
+            return null;
+
+        var validNames = Enum.GetNames<GeneratorType>();
+        var validValues = Enum.GetValues<GeneratorType>();
+        var selected = new HashSet<GeneratorType>();
+        var unknown = new List<string>();
+
+        foreach (var name in requested)
+        {
+            var index = Array.FindIndex(validNames, valid => string.Equals(valid, name, StringComparison.OrdinalIgnoreCase));
+            if (index < 0)
+                unknown.Add(name);
+            else
+                selected.Add(validValues[index]);
+        }
+
+        if (unknown.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Unknown generator type(s): {string.Join(", ", unknown)}. Valid values: {string.Join(", ", validNames)}.");
+        }
+
+        return selected;
     }
 
     private async Task<int> WriteGeneratedFilesAsync(IEnumerable<GenerationResult> results, string outputPath)
