@@ -62,6 +62,7 @@ public sealed class IncrementalGenerationContext
     /// Has no effect if the entity was already marked changed.
     /// </summary>
     /// <param name="entityName">The name of the entity to mark as changed.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="entityName"/> is null or whitespace.</exception>
     public void MarkChanged(string entityName)
     {
         if (string.IsNullOrWhiteSpace(entityName))
@@ -76,6 +77,7 @@ public sealed class IncrementalGenerationContext
     /// Has no effect if the entity has already been marked as changed.
     /// </summary>
     /// <param name="entityName">The name of the entity to mark as unchanged.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="entityName"/> is null or whitespace.</exception>
     public void MarkUnchanged(string entityName)
     {
         if (string.IsNullOrWhiteSpace(entityName))

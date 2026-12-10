@@ -27,6 +27,17 @@ public sealed partial class GenerationPipeline
     private readonly IFileSystemService _fileSystemService;
     private readonly ILogger<GenerationPipeline> _logger;
 
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GenerationPipeline"/> class.
+    /// </summary>
+    /// <param name="generatorService">The source generator service.</param>
+    /// <param name="repositoryGenerator">The repository generator service.</param>
+    /// <param name="mapperGenerator">The mapper generator service.</param>
+    /// <param name="validatorGenerator">The validator generator service.</param>
+    /// <param name="serializerGenerator">The serializer generator service.</param>
+    /// <param name="fileSystemService">The file system service.</param>
+    /// <param name="logger">The logger.</param>
+    /// <exception cref="ArgumentNullException">Thrown when any of the parameters are null.</exception>
     public GenerationPipeline(
         ISourceGeneratorService generatorService,
         IRepositoryGeneratorService repositoryGenerator,
@@ -48,10 +59,12 @@ public sealed partial class GenerationPipeline
     /// <summary>
     /// Execute the complete generation pipeline for a project.
     /// </summary>
-    /// <param name="generatorTypes">
-    /// Generator names to keep (matched case-insensitively against <see cref="GeneratorType"/>).
-    /// Null or empty keeps all generators. An unknown name fails the run with an error result before analysis starts.
-    /// </param>
+    /// <param name="projectPath">The path to the project to generate code for.</param>
+    /// <param name="outputPath">The path to write the generated files to. If null or empty, no files will be written.</param>
+    /// <param name="generatorTypes">Generator names to keep (matched case-insensitively against <see cref="GeneratorType"/>).
+    /// Null or empty keeps all generators. An unknown name fails the run with an error result before analysis starts.</param>
+    /// <param name="dryRun">If true, the pipeline will run without writing any files.</param>
+    /// <returns>A <see cref="PipelineResult"/> containing the results of the pipeline execution.</returns>
     public async Task<PipelineResult> ExecuteAsync(
         string projectPath,
         string? outputPath = null,
@@ -119,6 +132,8 @@ public sealed partial class GenerationPipeline
     /// Maps requested generator names to <see cref="GeneratorType"/> values, ignoring case.
     /// Returns null when no names were requested, meaning all generators.
     /// </summary>
+    /// <param name="names">The names of the generators to parse.</param>
+    /// <returns>A <see cref="HashSet{T}"/> of <see cref="GeneratorType"/> values, or null if no names were requested.</returns>
     /// <exception cref="InvalidOperationException">A name does not match any <see cref="GeneratorType"/> value.</exception>
     private static HashSet<GeneratorType>? ParseGeneratorTypes(IEnumerable<string>? names)
     {
@@ -152,6 +167,12 @@ public sealed partial class GenerationPipeline
         return selected;
     }
 
+    /// <summary>
+    /// Writes the generated files to the specified output path.
+    /// </summary>
+    /// <param name="results">The generation results to write.</param>
+    /// <param name="outputPath">The path to write the files to.</param>
+    /// <returns>The number of files written.</returns>
     private async Task<int> WriteGeneratedFilesAsync(IEnumerable<GenerationResult> results, string outputPath)
     {
         int filesWritten = 0;
@@ -233,10 +254,33 @@ public sealed partial class GenerationPipeline
 /// </summary>
 public sealed class PipelineResult
 {
+    /// <summary>
+    /// Gets or sets a value indicating whether the pipeline execution was successful.
+    /// </summary>
     public bool IsSuccessful { get; set; }
+
+    /// <summary>
+    /// Gets or sets the number of entities found in the project.
+    /// </summary>
     public int EntitiesFound { get; set; }
+
+    /// <summary>
+    /// Gets or sets the number of files generated.
+    /// </summary>
     public int GeneratedFiles { get; set; }
+
+    /// <summary>
+    /// Gets or sets the number of files written.
+    /// </summary>
     public int FilesWritten { get; set; }
+
+    /// <summary>
+    /// Gets or sets the error message if the pipeline execution failed.
+    /// </summary>
     public string? ErrorMessage { get; set; }
+
+    /// <summary>
+    /// Gets or sets the date and time when the pipeline was executed.
+    /// </summary>
     public DateTime ExecutedAt { get; set; } = DateTime.UtcNow;
 }
