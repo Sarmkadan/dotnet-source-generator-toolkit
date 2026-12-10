@@ -153,5 +153,77 @@ namespace DotNetSourceGeneratorToolkit.Tests
             // Assert
             Assert.Equal(expected, result);
         }
+
+        [Fact]
+        public void IsWithinDirectory_PathEqualToDirectory_ReturnsTrue()
+        {
+            // Arrange
+            var baseDir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "pathhelper-tests", "out"));
+
+            // Act
+            var result = PathHelper.IsWithinDirectory(baseDir, baseDir + Path.DirectorySeparatorChar);
+
+            // Assert
+            Assert.True(result);
+        }
+
+        [Fact]
+        public void IsWithinDirectory_NestedPath_ReturnsTrue()
+        {
+            // Arrange
+            var baseDir = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "pathhelper-tests", "out"));
+            var nested = Path.Combine(baseDir, "sub", "deep", "file.cs");
+
+            // Act
+            var result = PathHelper.IsWithinDirectory(nested, baseDir);
+
+            // Assert
+            Assert.True(result);
+        }
+
+        [Fact]
+        public void IsWithinDirectory_SiblingSharingPrefix_ReturnsFalse()
+        {
+            // Arrange
+            var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "pathhelper-tests"));
+            var baseDir = Path.Combine(root, "out");
+            var sibling = Path.Combine(root, "out-evil", "x.cs");
+
+            // Act
+            var result = PathHelper.IsWithinDirectory(sibling, baseDir);
+
+            // Assert
+            Assert.False(result);
+        }
+
+        [Fact]
+        public void IsWithinDirectory_ParentTraversalEscape_ReturnsFalse()
+        {
+            // Arrange
+            var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "pathhelper-tests"));
+            var baseDir = Path.Combine(root, "out");
+            var escaping = Path.Combine(baseDir, "..", "x.cs");
+
+            // Act
+            var result = PathHelper.IsWithinDirectory(escaping, baseDir);
+
+            // Assert
+            Assert.False(result);
+        }
+
+        [Fact]
+        public void IsWithinDirectory_DifferentCase_MatchesOnlyOnWindows()
+        {
+            // Arrange
+            var root = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "pathhelper-tests"));
+            var baseDir = Path.Combine(root, "out");
+            var upperCase = Path.Combine(root, "OUT", "x.cs");
+
+            // Act
+            var result = PathHelper.IsWithinDirectory(upperCase, baseDir);
+
+            // Assert
+            Assert.Equal(OperatingSystem.IsWindows(), result);
+        }
     }
 }

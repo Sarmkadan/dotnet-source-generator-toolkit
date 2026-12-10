@@ -74,7 +74,7 @@ public static class FilePathValidator
             var fullTarget = Path.GetFullPath(targetPath);
 
             // Ensure target is under base for security
-            if (!fullTarget.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+            if (!PathHelper.IsWithinDirectory(fullTarget, fullBase))
                 return null;
 
             return Path.GetRelativePath(fullBase, fullTarget);
@@ -97,7 +97,7 @@ public static class FilePathValidator
             var fullBase = Path.GetFullPath(basePath);
 
             // Ensure result is under base directory
-            if (!fullPath.StartsWith(fullBase, StringComparison.OrdinalIgnoreCase))
+            if (!PathHelper.IsWithinDirectory(fullPath, fullBase))
                 return null;
 
             return fullPath;

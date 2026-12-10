@@ -6,6 +6,7 @@
 // =====================================================================
 
 using DotNetSourceGeneratorToolkit.Exceptions;
+using DotNetSourceGeneratorToolkit.Utilities;
 using Microsoft.Extensions.Logging;
 using System.IO;
 
@@ -65,14 +66,8 @@ public sealed class FileSystemService : IFileSystemService
         // Normalize the path to resolve any path traversal sequences
         var fullPath = Path.GetFullPath(filePath);
 
-        // Check for path traversal attempts (../ or ..\)
-        if (filePath.Contains("..") && fullPath.Contains(".."))
-        {
-            throw new FileSystemException($"Path traversal detected in {operation} operation: {filePath}");
-        }
-
         // Check for absolute paths that could escape the intended directory
-        if (Path.IsPathRooted(filePath) && !filePath.StartsWith(_baseOutputPath, StringComparison.OrdinalIgnoreCase))
+        if (Path.IsPathRooted(filePath) && !PathHelper.IsWithinDirectory(filePath, _baseOutputPath))
         {
             throw new FileSystemException($"Absolute path outside base directory detected in {operation} operation: {filePath}");
         }
@@ -84,7 +79,7 @@ public sealed class FileSystemService : IFileSystemService
         }
 
         // Check if the resolved path stays within the base directory
-        if (!fullPath.StartsWith(_baseOutputPath, StringComparison.OrdinalIgnoreCase))
+        if (!PathHelper.IsWithinDirectory(fullPath, _baseOutputPath))
         {
             throw new FileSystemException($"Resolved path escapes base directory in {operation} operation. Base: {_baseOutputPath}, Attempted: {fullPath}");
         }

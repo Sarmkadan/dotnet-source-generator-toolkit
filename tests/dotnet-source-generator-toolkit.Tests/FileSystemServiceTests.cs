@@ -170,5 +170,120 @@ namespace DotNetSourceGeneratorToolkit.Tests
 				}
 			}
 		}
+
+		[Fact]
+		/// <summary>
+		/// Tests that a sibling directory sharing the base directory's name prefix is rejected.
+		/// Verifies that "out-evil" is not treated as being inside "out".
+		/// </summary>
+		public async Task WriteFileAsync_SiblingSharingBasePrefix_ShouldThrow()
+		{
+			var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+			var baseDir = Path.Combine(root, "out");
+			Directory.CreateDirectory(baseDir);
+			var siblingFile = Path.Combine(root, "out-evil", "x.cs");
+
+			try
+			{
+				var service = CreateService(baseDir);
+
+				await Assert.ThrowsAsync<FileSystemException>(async () =>
+					await service.WriteFileAsync(siblingFile, "x"));
+				Assert.False(File.Exists(siblingFile));
+			}
+			finally
+			{
+				if (Directory.Exists(root))
+				{
+					Directory.Delete(root, true);
+				}
+			}
+		}
+
+		[Fact]
+		/// <summary>
+		/// Tests that a relative path using ".." to leave the base directory is rejected.
+		/// Verifies that the traversal is resolved before the containment check.
+		/// </summary>
+		public async Task WriteFileAsync_ParentTraversalEscape_ShouldThrow()
+		{
+			var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+			var baseDir = Path.Combine(root, "out");
+			Directory.CreateDirectory(baseDir);
+			var escapeFile = Path.Combine(baseDir, "..", "escape.txt");
+
+			try
+			{
+				var service = CreateService(baseDir);
+
+				await Assert.ThrowsAsync<FileSystemException>(async () =>
+					await service.WriteFileAsync(escapeFile, "x"));
+				Assert.False(File.Exists(Path.Combine(root, "escape.txt")));
+			}
+			finally
+			{
+				if (Directory.Exists(root))
+				{
+					Directory.Delete(root, true);
+				}
+			}
+		}
+
+		[Fact]
+		/// <summary>
+		/// Tests that listing the base directory itself is allowed.
+		/// Verifies that a path exactly equal to the base directory passes validation.
+		/// </summary>
+		public async Task GetFilesAsync_BaseDirectoryItself_ShouldReturnFiles()
+		{
+			var baseDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+			Directory.CreateDirectory(baseDir);
+			var filePath = Path.Combine(baseDir, "a.cs");
+
+			try
+			{
+				var service = CreateService(baseDir);
+				await service.WriteFileAsync(filePath, "class A {}");
+
+				var files = await service.GetFilesAsync(baseDir, "*.cs");
+
+				Assert.Contains(filePath, files);
+			}
+			finally
+			{
+				if (Directory.Exists(baseDir))
+				{
+					Directory.Delete(baseDir, true);
+				}
+			}
+		}
+
+		[Fact]
+		/// <summary>
+		/// Tests that a deeply nested file inside the base directory is written.
+		/// Verifies that valid nested paths are not rejected by the containment check.
+		/// </summary>
+		public async Task WriteFileAsync_NestedValidPath_ShouldWriteFile()
+		{
+			var baseDir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
+			Directory.CreateDirectory(baseDir);
+			var filePath = Path.Combine(baseDir, "sub", "deep", "file.cs");
+
+			try
+			{
+				var service = CreateService(baseDir);
+
+				await service.WriteFileAsync(filePath, "class Nested {}");
+
+				Assert.Equal("class Nested {}", await service.ReadFileAsync(filePath));
+			}
+			finally
+			{
+				if (Directory.Exists(baseDir))
+				{
+					Directory.Delete(baseDir, true);
+				}
+			}
+		}
 	}
 }

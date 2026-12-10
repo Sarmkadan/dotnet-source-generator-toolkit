@@ -52,6 +52,36 @@ public static class PathHelper
     }
 
     /// <summary>
+    /// Determines whether a path is the given directory itself or lies beneath it.
+    /// Both paths are normalized with <see cref="Path.GetFullPath(string)"/>, so ".." segments are resolved first.
+    /// </summary>
+    /// <param name="path">The path to test. A relative path is resolved against the current working directory.</param>
+    /// <param name="directoryPath">The directory that should contain <paramref name="path"/>. A relative path is resolved against the current working directory.</param>
+    /// <returns>
+    /// True when <paramref name="path"/> equals <paramref name="directoryPath"/> or is nested under it.
+    /// False for sibling paths that only share a name prefix (for example "/work/out-evil" against "/work/out").
+    /// Comparison is case-sensitive on Linux and macOS and case-insensitive on Windows.
+    /// </returns>
+    /// <exception cref="ArgumentException">Thrown when either argument is null or empty, or when a path is rejected by <see cref="Path.GetFullPath(string)"/>.</exception>
+    public static bool IsWithinDirectory(string path, string directoryPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentException.ThrowIfNullOrEmpty(directoryPath);
+
+        var comparison = OperatingSystem.IsWindows()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        var fullPath = Path.GetFullPath(path);
+        var fullDirectory = Path.GetFullPath(directoryPath);
+
+        if (string.Equals(RemoveTrailingSeparator(fullPath), RemoveTrailingSeparator(fullDirectory), comparison))
+            return true;
+
+        return fullPath.StartsWith(EnsureTrailingSeparator(fullDirectory), comparison);
+    }
+
+    /// <summary>
     /// Get the common parent directory of multiple paths.
     /// </summary>
     public static string? GetCommonPath(params string[] paths)
