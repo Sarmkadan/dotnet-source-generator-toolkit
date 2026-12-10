@@ -25,10 +25,25 @@ class Program
 {
     private static ILogger<Program>? _logger;
 
-    static async Task Main(string[] args)
+    static async Task<int> Main(string[] args)
     {
         var services = ConfigureServices();
         var provider = services.BuildServiceProvider();
+        using var cancellation = new CancellationTokenSource();
+        var exitCode = 0;
+
+        // First Ctrl+C requests a cooperative stop; a second one lets the runtime terminate the process.
+        ConsoleCancelEventHandler onCancelKeyPress = (_, e) =>
+        {
+            if (cancellation.IsCancellationRequested)
+            {
+                return;
+            }
+
+            e.Cancel = true;
+            cancellation.Cancel();
+        };
+        Console.CancelKeyPress += onCancelKeyPress;
 
         try
         {
@@ -42,20 +57,20 @@ class Program
             if (cliOptions.ShowHelp)
             {
                 Console.WriteLine(argumentParser.GetHelpMessage());
-                return;
+                return 0;
             }
 
             if (cliOptions.ShowVersion)
             {
                 Console.WriteLine(argumentParser.GetVersionInfo());
-                return;
+                return 0;
             }
 
             // Handle stats flag
             if (cliOptions.Stats)
             {
                 await HandleStatsCommandAsync(provider, cliOptions);
-                return;
+                return 0;
             }
 
             // Validate options
@@ -66,7 +81,7 @@ class Program
                 {
                     Console.Error.WriteLine($"Error: {error}");
                 }
-                Environment.Exit(1);
+                return 1;
             }
 
             // Set dry-run flag on FileSystemService if enabled
@@ -96,9 +111,11 @@ class Program
                 _logger.LogInformation("🔍 Dry-run mode enabled - no files will be written");
             }
 
-            var middlewarePipeline = provider.GetRequiredService<IMiddlewarePipeline>();
+            // Scoped services (e.g. IMiddlewarePipeline) must be resolved from a scope, not the root provider.
+            await using var scope = provider.CreateAsyncScope();
+            var middlewarePipeline = scope.ServiceProvider.GetRequiredService<IMiddlewarePipeline>();
 
-            await middlewarePipeline.ExecuteAsync(context);
+            await middlewarePipeline.ExecuteAsync(context).WaitAsync(cancellation.Token);
 
             if (context.Errors.Count > 0)
             {
@@ -106,7 +123,7 @@ class Program
                 {
                     Console.Error.WriteLine($"Error: {error}");
                 }
-                Environment.Exit(1);
+                return 1;
             }
 
             if (context.GenerationResults.Count == 0 && !cliOptions.DryRun)
@@ -116,17 +133,26 @@ class Program
 
             _logger.LogInformation("Generation completed successfully!");
         }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            _logger?.LogWarning("Cancelled by user");
+            Console.Error.WriteLine("Cancelled.");
+            exitCode = 130;
+        }
         catch (Exception ex)
         {
             var logger = provider.GetService<ILogger<Program>>();
             logger?.LogError(ex, "Application error occurred");
             Console.Error.WriteLine($"Error: {ex.Message}");
-            Environment.Exit(1);
+            exitCode = 1;
         }
         finally
         {
+            Console.CancelKeyPress -= onCancelKeyPress;
             await provider.DisposeAsync();
         }
+
+        return exitCode;
     }
 
     static async Task HandleStatsCommandAsync(IServiceProvider provider, CliOptions cliOptions)
