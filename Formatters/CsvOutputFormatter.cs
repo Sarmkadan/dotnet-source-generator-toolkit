@@ -5,6 +5,7 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Globalization;
 using System.Text;
 
 namespace DotNetSourceGeneratorToolkit.Formatters;
@@ -18,7 +19,10 @@ public sealed class CsvOutputFormatter : IOutputFormatter
     private const string Delimiter = ",";
     private const string Quote = "\"";
     private const string EscapedQuote = "\"\"";
-    private const string NewLine = "\n";
+    private const string NewLine = "\r\n";
+    private const string FormulaPrefix = "'";
+    private static readonly char[] LineBreakCharacters = ['\r', '\n'];
+    private static readonly char[] FormulaTriggerCharacters = ['=', '+', '-', '@', '\t', '\r'];
 
     private const string EntityNameColumn = "EntityName";
     private const string GeneratorTypeColumn = "GeneratorType";
@@ -46,7 +50,7 @@ public sealed class CsvOutputFormatter : IOutputFormatter
         var sb = new StringBuilder();
 
         // Write header
-        sb.AppendLine(Header);
+        sb.Append(Header).Append(NewLine);
 
         // Write data rows
         foreach (var result in results)
@@ -57,12 +61,12 @@ public sealed class CsvOutputFormatter : IOutputFormatter
                 EscapeCsvField(result.GeneratorType.ToString()),
                 EscapeCsvField(result.Status.ToString()),
                 EscapeCsvField(result.OutputFilePath ?? string.Empty),
-                result.GeneratedCode?.Length.ToString() ?? string.Empty,
-                result.ExecutionTimeMs.ToString(),
+                result.GeneratedCode?.Length.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+                result.ExecutionTimeMs.ToString(CultureInfo.InvariantCulture),
                 EscapeCsvField(result.ErrorMessage ?? string.Empty),
             };
 
-            sb.AppendLine(string.Join(Delimiter, row));
+            sb.Append(string.Join(Delimiter, row)).Append(NewLine);
         }
 
         return sb.ToString();
@@ -76,18 +80,27 @@ public sealed class CsvOutputFormatter : IOutputFormatter
 
     /// <summary>
     /// Escape CSV field value by wrapping in quotes if needed.
-    /// Handles commas, quotes, and newlines per RFC 4180.
+    /// Handles commas, quotes, and CR/LF per RFC 4180. A field starting with a formula
+    /// trigger ('=', '+', '-', '@', tab, CR) gets a leading apostrophe inside the quotes
+    /// so spreadsheets display it as text instead of evaluating it.
     /// </summary>
     private static string EscapeCsvField(string field)
     {
         if (string.IsNullOrEmpty(field))
             return string.Empty;
 
-        if (field.Contains(Delimiter) || field.Contains(Quote) || field.Contains(NewLine))
+        var isFormulaRisk = Array.IndexOf(FormulaTriggerCharacters, field[0]) >= 0;
+        var value = isFormulaRisk ? FormulaPrefix + field : field;
+        var needsQuotes = isFormulaRisk
+            || value.Contains(Delimiter)
+            || value.Contains(Quote)
+            || value.IndexOfAny(LineBreakCharacters) >= 0;
+
+        if (needsQuotes)
         {
-            return $"{Quote}{field.Replace(Quote, EscapedQuote)}{Quote}";
+            return $"{Quote}{value.Replace(Quote, EscapedQuote)}{Quote}";
         }
 
-        return field;
+        return value;
     }
 }
