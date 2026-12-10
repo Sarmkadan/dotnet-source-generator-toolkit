@@ -105,8 +105,7 @@ public sealed class RetryPolicy : IRetryPolicy
         };
 
         // Add jitter to prevent thundering herd
-        var random = new Random();
-        var jitter = random.Next(0, 50);
+        var jitter = Random.Shared.Next(0, 50);
         var totalDelayMs = baseDelay + jitter;
 
         return TimeSpan.FromMilliseconds(totalDelayMs);
@@ -118,49 +117,16 @@ public sealed class RetryPolicy : IRetryPolicy
     /// <param name="action">The action to execute.</param>
     /// <param name="filePath">The file path associated with the operation (for error reporting).</param>
     /// <returns>A task representing the operation.</returns>
+    /// <exception cref="FileSystemException">Thrown when every attempt fails with a transient error.</exception>
     public async Task ExecuteAsync(Func<Task> action, string filePath)
     {
         ArgumentNullException.ThrowIfNull(action);
-        ArgumentException.ThrowIfNullOrEmpty(filePath);
 
-        var attempts = 0;
-        Exception? lastException = null;
-
-        while (attempts < _maxAttempts)
+        await ExecuteWithRetryAsync(async () =>
         {
-            attempts++;
-
-            try
-            {
-                await action();
-                return; // Success - exit retry loop
-            }
-            catch (Exception ex) when (IsTransientError(ex))
-            {
-                lastException = ex;
-
-                if (_enableLogging && attempts < _maxAttempts)
-                {
-                    Console.Error.WriteLine(
-                        string.Format("[Retry {0}/{1}] Transient error on '{2}': {3}. Retrying in {4}ms...",
-                        attempts,
-                        _maxAttempts - 1,
-                        filePath,
-                        ex.GetType().Name,
-                        GetDelay(attempts).TotalMilliseconds));
-                }
-
-                if (attempts < _maxAttempts)
-                {
-                    await Task.Delay(GetDelay(attempts));
-                }
-            }
-        }
-
-        // All attempts failed - throw structured exception
-        var message = string.Format("Failed after {0} attempts to perform file system operation on '{1}'. Last error: {2}",
-            _maxAttempts, filePath, lastException?.Message ?? "unknown");
-        throw new FileSystemException(message, lastException);
+            await action();
+            return true;
+        }, filePath);
     }
 
     /// <summary>
@@ -170,41 +136,58 @@ public sealed class RetryPolicy : IRetryPolicy
     /// <param name="func">The function to execute.</param>
     /// <param name="filePath">The file path associated with the operation (for error reporting).</param>
     /// <returns>A task representing the result of the function.</returns>
+    /// <exception cref="FileSystemException">Thrown when every attempt fails with a transient error.</exception>
     public async Task<T> ExecuteAsync<T>(Func<Task<T>> func, string filePath)
     {
         ArgumentNullException.ThrowIfNull(func);
+
+        return await ExecuteWithRetryAsync(func, filePath);
+    }
+
+    /// <summary>
+    /// Runs the operation until it succeeds, a non-transient exception escapes, or the attempt limit is reached.
+    /// The backoff delay for each retry is computed once and used for both the log line and the wait.
+    /// </summary>
+    /// <typeparam name="T">The return type of the operation.</typeparam>
+    /// <param name="operation">The operation to run.</param>
+    /// <param name="filePath">The file path associated with the operation (for error reporting).</param>
+    /// <returns>The result of the first successful attempt.</returns>
+    /// <exception cref="FileSystemException">Thrown when every attempt fails with a transient error; the last error is the inner exception.</exception>
+    private async Task<T> ExecuteWithRetryAsync<T>(Func<Task<T>> operation, string filePath)
+    {
         ArgumentException.ThrowIfNullOrEmpty(filePath);
 
-        var attempts = 0;
         Exception? lastException = null;
 
-        while (attempts < _maxAttempts)
+        for (var attempt = 1; attempt <= _maxAttempts; attempt++)
         {
-            attempts++;
-
             try
             {
-                return await func(); // Success - exit retry loop
+                return await operation();
             }
             catch (Exception ex) when (IsTransientError(ex))
             {
                 lastException = ex;
 
-                if (_enableLogging && attempts < _maxAttempts)
+                if (attempt == _maxAttempts)
                 {
-                    Console.Error.WriteLine(
-                        $"[Retry {0}/{1}] Transient error on '{2}': {3}. Retrying in {4}ms...",
-                        attempts,
-                        _maxAttempts - 1,
-                        filePath,
-                        ex.GetType().Name,
-                        GetDelay(attempts).TotalMilliseconds);
+                    break;
                 }
 
-                if (attempts < _maxAttempts)
+                var delay = GetDelay(attempt);
+
+                if (_enableLogging)
                 {
-                    await Task.Delay(GetDelay(attempts));
+                    Console.Error.WriteLine(
+                        "[Retry {0}/{1}] Transient error on '{2}': {3}. Retrying in {4}ms...",
+                        attempt,
+                        _maxAttempts,
+                        filePath,
+                        ex.GetType().Name,
+                        delay.TotalMilliseconds);
                 }
+
+                await Task.Delay(delay);
             }
         }
 
