@@ -37,7 +37,7 @@ public sealed class EntityAnalyzer : IEntityAnalyzer
         try
         {
             // Extract namespace
-            var namespaceMatch = Regex.Match(content, @"namespace\s+(\S+)");
+            var namespaceMatch = Regex.Match(content, @"namespace\s+([\w.]+)");
             var fileNamespace = namespaceMatch.Success ? namespaceMatch.Groups[1].Value : "UnknownNamespace";
 
             // Find all public classes
@@ -60,7 +60,11 @@ public sealed class EntityAnalyzer : IEntityAnalyzer
                 // Extract properties — the \?? at the end of the type group captures nullable
                 // annotations such as `AddressRecord?` so they are not silently dropped.
                 var propPattern = @"public\s+(\w+(?:<[^>]+>)?\??)\s+(\w+)\s*{\s*get;?\s*set;?\s*}";
-                var propMatches = Regex.Matches(content[classMatch.Index..], propPattern);
+                // Search only inside this class's braces, from the '{' matched above to its closing '}'.
+                var bodyStart = classMatch.Index + classMatch.Length - 1;
+                var bodyEnd = FindClosingBrace(content, bodyStart);
+                var classBody = content[bodyStart..(bodyEnd + 1)];
+                var propMatches = Regex.Matches(classBody, propPattern);
 
                 foreach (Match propMatch in propMatches)
                 {
@@ -82,14 +86,7 @@ public sealed class EntityAnalyzer : IEntityAnalyzer
                 }
 
                 // Extract attributes
-                var attrPattern = @"\[(\w+(?:\([^)]*\))?)\]";
-                var attrMatches = Regex.Matches(content[Math.Max(0, classMatch.Index - 200)..classMatch.Index], attrPattern);
-
-                foreach (Match attrMatch in attrMatches)
-                {
-                    var attr = attrMatch.Groups[1].Value;
-                    entity.Attributes.Add(attr);
-                }
+                entity.Attributes.AddRange(GetAttributesAbove(content, classMatch.Index));
 
                 entities.Add(entity);
             }
@@ -145,6 +142,59 @@ public sealed class EntityAnalyzer : IEntityAnalyzer
         }
 
         return await Task.FromResult(entity);
+    }
+
+    /// <summary>
+    /// Returns the index of the '}' that closes the '{' at <paramref name="openIndex"/>.
+    /// Braces inside string literals and comments are counted as well.
+    /// </summary>
+    /// <returns>The closing brace index, or the last index of the content if it is never closed.</returns>
+    private static int FindClosingBrace(string content, int openIndex)
+    {
+        var depth = 0;
+
+        for (var i = openIndex; i < content.Length; i++)
+        {
+            if (content[i] == '{')
+                depth++;
+            else if (content[i] == '}' && --depth == 0)
+                return i;
+        }
+
+        return content.Length - 1;
+    }
+
+    /// <summary>
+    /// Collects attribute names from the consecutive attribute lines directly above a declaration.
+    /// Scanning stops at the first line that does not start with '[', so attributes on earlier
+    /// members or classes are not returned.
+    /// </summary>
+    private static List<string> GetAttributesAbove(string content, int declarationIndex)
+    {
+        var attrPattern = @"\[(\w+(?:\([^)]*\))?)\]";
+        var attributeLines = new List<string>();
+        var lines = content[..declarationIndex].Split('\n');
+
+        // The last segment is the text on the declaration's own line before it; it is not an attribute line.
+        for (var i = lines.Length - 2; i >= 0; i--)
+        {
+            var line = lines[i].Trim();
+
+            if (!line.StartsWith('['))
+                break;
+
+            attributeLines.Insert(0, line);
+        }
+
+        var attributes = new List<string>();
+
+        foreach (var line in attributeLines)
+        {
+            foreach (Match attrMatch in Regex.Matches(line, attrPattern))
+                attributes.Add(attrMatch.Groups[1].Value);
+        }
+
+        return attributes;
     }
 }
 
