@@ -156,6 +156,15 @@ public sealed partial class GenerationPipeline
     {
         int filesWritten = 0;
 
+        // Only the file name of OutputFilePath is used, so the output directory is flat. Two results that share
+        // a file name (e.g. Sales/Customer and Crm/Customer) map to the same destination. The first one written
+        // wins; later duplicates are skipped with a warning instead of silently overwriting it. Destinations are
+        // compared case-insensitively on Windows and macOS (default case-insensitive file systems), ordinally elsewhere.
+        var comparer = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+        var writtenPaths = new HashSet<string>(comparer);
+
         foreach (var result in results)
         {
             if (string.IsNullOrEmpty(result.OutputFilePath) || string.IsNullOrEmpty(result.GeneratedCode))
@@ -164,7 +173,14 @@ public sealed partial class GenerationPipeline
             try
             {
                 var outputFile = Path.Combine(outputPath, Path.GetFileName(result.OutputFilePath));
+                if (writtenPaths.Contains(outputFile))
+                {
+                    LoggerMessages.DuplicateGeneratedFile(_logger, result.OutputFilePath, outputFile);
+                    continue;
+                }
+
                 await _fileSystemService.WriteFileAsync(outputFile, result.GeneratedCode);
+                writtenPaths.Add(outputFile);
                 filesWritten++;
                 LoggerMessages.GeneratedFile(_logger, outputFile);
             }
@@ -206,6 +222,9 @@ public sealed partial class GenerationPipeline
 
         [LoggerMessage(EventId = 8, Level = LogLevel.Debug, Message = "File writing completed: {WrittenCount} files written")]
         public static partial void FileWritingCompleted(ILogger logger, int writtenCount);
+
+        [LoggerMessage(EventId = 9, Level = LogLevel.Warning, Message = "Skipping {OutputPath}: a file named {OutputFile} was already written in this run")]
+        public static partial void DuplicateGeneratedFile(ILogger logger, string outputPath, string outputFile);
     }
 }
 

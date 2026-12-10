@@ -206,6 +206,37 @@ public sealed class GenerationPipelineTests
         _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_WhenTwoResultsShareFileName_WritesFirstAndSkipsDuplicate()
+    {
+        // Arrange
+        const string outputPath = "/out";
+        var projectInfo = CreateProjectInfo("Customer", "Order");
+        var generated = new List<GenerationResult>
+        {
+            new() { OutputFilePath = "Sales/Customer.Repository.g.cs", GeneratedCode = "sales" },
+            new() { OutputFilePath = "Crm/Customer.Repository.g.cs", GeneratedCode = "crm" },
+            new() { OutputFilePath = "Order.Repository.g.cs", GeneratedCode = "order" },
+        };
+
+        _generatorServiceMock.Setup(s => s.AnalyzeProjectAsync(It.IsAny<string>())).ReturnsAsync(projectInfo);
+        _generatorServiceMock.Setup(s => s.GenerateAllAsync(projectInfo)).ReturnsAsync(generated);
+        _fileSystemServiceMock.Setup(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>())).Returns(Task.CompletedTask);
+
+        // Act
+        var result = await _pipeline.ExecuteAsync("/project", outputPath);
+
+        // Assert
+        result.IsSuccessful.Should().BeTrue();
+        result.GeneratedFiles.Should().Be(3);
+        result.FilesWritten.Should().Be(2);
+
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "Customer.Repository.g.cs"), "sales"), Times.Once);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "Customer.Repository.g.cs"), "crm"), Times.Never);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(Path.Combine(outputPath, "Order.Repository.g.cs"), "order"), Times.Once);
+        _fileSystemServiceMock.Verify(f => f.WriteFileAsync(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(2));
+    }
+
     private static List<GenerationResult> CreateResultsForAllGenerators()
     {
         return
