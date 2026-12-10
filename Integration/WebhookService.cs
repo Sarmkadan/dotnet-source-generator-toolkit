@@ -5,6 +5,7 @@
 // CTO & Software Architect
 // =============================================================================
 
+using System.Collections.Concurrent;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 
@@ -16,7 +17,7 @@ namespace DotNetSourceGeneratorToolkit.Integration;
 /// </summary>
 public sealed class WebhookService : IWebhookService
 {
-    private readonly Dictionary<string, WebhookRegistration> _webhooks = new();
+    private readonly ConcurrentDictionary<string, WebhookRegistration> _webhooks = new();
     private readonly IHttpClientService _httpClient;
     private readonly ILogger<WebhookService> _logger;
 
@@ -26,8 +27,21 @@ public sealed class WebhookService : IWebhookService
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    public async Task<string> RegisterWebhookAsync(string name, string url, WebhookEventType[] events)
+    /// <inheritdoc />
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/>, <paramref name="url"/> or <paramref name="events"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> or <paramref name="url"/> is empty, or when <paramref name="url"/> is not an absolute http or https URI.</exception>
+    public Task<string> RegisterWebhookAsync(string name, string url, WebhookEventType[] events)
     {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        ArgumentException.ThrowIfNullOrEmpty(url);
+        ArgumentNullException.ThrowIfNull(events);
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+        {
+            throw new ArgumentException("Webhook URL must be an absolute http or https URI.", nameof(url));
+        }
+
         var id = Guid.NewGuid().ToString();
         var webhook = new WebhookRegistration
         {
@@ -46,12 +60,12 @@ public sealed class WebhookService : IWebhookService
             id,
             string.Join(", ", events));
 
-        return id;
+        return Task.FromResult(id);
     }
 
-    public async Task UnregisterWebhookAsync(string webhookId)
+    public Task UnregisterWebhookAsync(string webhookId)
     {
-        if (_webhooks.Remove(webhookId))
+        if (_webhooks.TryRemove(webhookId, out _))
         {
             _logger.LogInformation("Webhook unregistered: {WebhookId}", webhookId);
         }
@@ -60,16 +74,16 @@ public sealed class WebhookService : IWebhookService
             _logger.LogWarning("Webhook not found: {WebhookId}", webhookId);
         }
 
-        await Task.CompletedTask;
+        return Task.CompletedTask;
     }
 
     public async Task<int> NotifyAsync(WebhookEventType eventType, object payload)
     {
         var applicableWebhooks = _webhooks.Values
             .Where(w => w.Events.Contains(eventType))
-            .ToList();
+            .ToArray();
 
-        if (applicableWebhooks.Count == 0)
+        if (applicableWebhooks.Length == 0)
         {
             _logger.LogDebug("No webhooks registered for event: {EventType}", eventType);
             return 0;
@@ -81,9 +95,9 @@ public sealed class WebhookService : IWebhookService
         return results.Count(success => success);
     }
 
-    public async Task<IEnumerable<WebhookRegistration>> GetWebhooksAsync()
+    public Task<IEnumerable<WebhookRegistration>> GetWebhooksAsync()
     {
-        return await Task.FromResult(_webhooks.Values.ToList());
+        return Task.FromResult<IEnumerable<WebhookRegistration>>(_webhooks.Values.ToList());
     }
 
     private async Task<bool> NotifyWebhookAsync(WebhookRegistration webhook, WebhookEventType eventType, object payload)
@@ -99,8 +113,12 @@ public sealed class WebhookService : IWebhookService
 
             await _httpClient.PostAsync<WebhookPayload, object>(webhook.Url, envelope);
 
-            webhook.LastTriggeredAt = DateTime.UtcNow;
-            webhook.FailureCount = 0;
+            lock (webhook)
+            {
+                webhook.LastTriggeredAt = DateTime.UtcNow;
+            }
+
+            webhook.ResetFailureCount();
 
             _logger.LogInformation(
                 "Webhook {Name} ({Id}) notified for event {EventType}",
@@ -112,7 +130,7 @@ public sealed class WebhookService : IWebhookService
         }
         catch (Exception ex)
         {
-            webhook.FailureCount++;
+            var failureCount = webhook.RecordFailure();
 
             _logger.LogWarning(
                 ex,
@@ -120,7 +138,7 @@ public sealed class WebhookService : IWebhookService
                 webhook.Name,
                 webhook.Id,
                 eventType,
-                webhook.FailureCount);
+                failureCount);
 
             return false;
         }

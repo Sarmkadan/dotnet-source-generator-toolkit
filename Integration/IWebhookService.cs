@@ -67,5 +67,26 @@ public sealed class WebhookRegistration
     public WebhookEventType[] Events { get; set; } = Array.Empty<WebhookEventType>();
     public DateTime CreatedAt { get; set; }
     public DateTime? LastTriggeredAt { get; set; }
-    public int FailureCount { get; set; }
+
+    private int _failureCount;
+
+    /// <summary>
+    /// Consecutive failed notifications since the last success. Reads and writes are atomic.
+    /// </summary>
+    public int FailureCount
+    {
+        get => Volatile.Read(ref _failureCount);
+        set => Interlocked.Exchange(ref _failureCount, value);
+    }
+
+    /// <summary>
+    /// Atomically increments <see cref="FailureCount"/>.
+    /// </summary>
+    /// <returns>The failure count after the increment.</returns>
+    internal int RecordFailure() => Interlocked.Increment(ref _failureCount);
+
+    /// <summary>
+    /// Atomically resets <see cref="FailureCount"/> to zero after a successful notification.
+    /// </summary>
+    internal void ResetFailureCount() => Interlocked.Exchange(ref _failureCount, 0);
 }
