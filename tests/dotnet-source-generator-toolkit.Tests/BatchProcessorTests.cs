@@ -34,7 +34,7 @@ public sealed class BatchProcessorTests
         var items = new List<int> { 1, 2, 3 };
 
         // Act & Assert
-        await Assert.ThrowsAsync<ArgumentNullException>(() => _batchProcessor.ProcessAsync(items, null!, 10));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => _batchProcessor.ProcessAsync(items, (Func<int, Task>)null!, 10));
     }
 
     [Fact]
@@ -330,6 +330,129 @@ public sealed class BatchProcessorTests
             ErrorCount = 0
         };
         zeroProgress.PercentComplete.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhenCancelledDuringBatch_StopsBeforeNextBatch()
+    {
+        // Arrange
+        var items = Enumerable.Range(1, 6).ToList();
+        var processedItems = new List<int>();
+        using var cts = new CancellationTokenSource();
+        Func<int, CancellationToken, Task> processor = (item, _) =>
+        {
+            processedItems.Add(item);
+            if (item == 2)
+            {
+                cts.Cancel();
+            }
+            return Task.CompletedTask;
+        };
+
+        // Act
+        var act = () => _batchProcessor.ProcessAsync(items, processor, 2, null, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        processedItems.Should().BeEquivalentTo(new[] { 1, 2 });
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhenProcessorThrowsForCancelledToken_PropagatesWithoutCountingError()
+    {
+        // Arrange
+        var items = Enumerable.Range(1, 4).ToList();
+        var progress = new RecordingProgress();
+        using var cts = new CancellationTokenSource();
+        Func<int, CancellationToken, Task> processor = (item, token) =>
+        {
+            if (item == 3)
+            {
+                cts.Cancel();
+                token.ThrowIfCancellationRequested();
+            }
+            return Task.CompletedTask;
+        };
+
+        // Act
+        var act = () => _batchProcessor.ProcessAsync(items, processor, 2, progress, cts.Token);
+
+        // Assert
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        progress.Reports.Should().ContainSingle();
+        progress.Reports.Single().ErrorCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhenProcessorThrowsCancellationWithoutToken_RecordsAsItemFailure()
+    {
+        // Arrange
+        var items = new List<int> { 1, 2, 3 };
+        Func<int, Task> processor = item =>
+        {
+            if (item == 2)
+            {
+                throw new OperationCanceledException();
+            }
+            return Task.CompletedTask;
+        };
+
+        // Act
+        var results = await _batchProcessor.ProcessAsync(items, processor, 2);
+
+        // Assert
+        results.Should().HaveCount(3);
+        results.Count(r => !r.IsSuccessful).Should().Be(1);
+        results.First(r => !r.IsSuccessful).Item.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WithProgress_ReportsOncePerBatch()
+    {
+        // Arrange
+        var items = Enumerable.Range(1, 25).ToList();
+        var progress = new RecordingProgress();
+        Func<int, CancellationToken, Task> processor = (_, _) => Task.CompletedTask;
+
+        // Act
+        await _batchProcessor.ProcessAsync(items, processor, 10, progress, CancellationToken.None);
+
+        // Assert
+        progress.Reports.Select(r => r.ProcessedCount).Should().Equal(10, 20, 25);
+        progress.Reports.Should().AllSatisfy(r => r.TotalCount.Should().Be(25));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_WhenItemFails_CapturesExceptionWithTypeAndStack()
+    {
+        // Arrange
+        var items = new List<int> { 1, 2, 3 };
+        Func<int, Task> processor = item =>
+        {
+            if (item == 2)
+            {
+                throw new InvalidOperationException("Boom");
+            }
+            return Task.CompletedTask;
+        };
+
+        // Act
+        var results = await _batchProcessor.ProcessAsync(items, processor, 3);
+
+        // Assert
+        var failed = results.Single(r => !r.IsSuccessful);
+        failed.ErrorMessage.Should().Be("Boom");
+        failed.Exception.Should().BeOfType<InvalidOperationException>()
+            .Which.Message.Should().Be("Boom");
+        failed.Exception!.StackTrace.Should().NotBeNullOrEmpty();
+        results.Where(r => r.IsSuccessful).Should().OnlyContain(r => r.Exception == null);
+    }
+
+    private sealed class RecordingProgress : IProgress<BatchProgress>
+    {
+        public List<BatchProgress> Reports { get; } = new();
+
+        public void Report(BatchProgress value) => Reports.Add(value);
     }
 
     private sealed class TestItem

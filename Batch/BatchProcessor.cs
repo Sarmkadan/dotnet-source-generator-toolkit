@@ -33,6 +33,19 @@ public sealed class BatchProcessor<T> : IBatchProcessor<T>
         int batchSize = 10,
         IProgress<BatchProgress>? progress = null)
     {
+        if (processor is null)
+            throw new ArgumentNullException(nameof(processor));
+
+        return await ProcessAsync(items, (item, _) => processor(item), batchSize, progress, default);
+    }
+
+    public async Task<IEnumerable<BatchResult<T>>> ProcessAsync(
+        IEnumerable<T> items,
+        Func<T, CancellationToken, Task> processor,
+        int batchSize = 10,
+        IProgress<BatchProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
         if (items is null)
             throw new ArgumentNullException(nameof(items));
 
@@ -51,16 +64,16 @@ public sealed class BatchProcessor<T> : IBatchProcessor<T>
             itemsList.Count,
             batchSize);
 
-        var batches = Partition(itemsList, batchSize);
-
-        foreach (var batch in batches)
+        foreach (var batch in itemsList.Chunk(batchSize))
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var batchTasks = batch.Select(async item =>
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 try
                 {
-                    await processor(item);
+                    await processor(item, cancellationToken);
                     sw.Stop();
 
                     return new BatchResult<T>
@@ -69,6 +82,10 @@ public sealed class BatchProcessor<T> : IBatchProcessor<T>
                         IsSuccessful = true,
                         ExecutionTimeMs = sw.ElapsedMilliseconds,
                     };
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -82,6 +99,7 @@ public sealed class BatchProcessor<T> : IBatchProcessor<T>
                         Item = item,
                         IsSuccessful = false,
                         ErrorMessage = ex.Message,
+                        Exception = ex,
                         ExecutionTimeMs = sw.ElapsedMilliseconds,
                     };
                 }
@@ -105,13 +123,5 @@ public sealed class BatchProcessor<T> : IBatchProcessor<T>
             errorCount);
 
         return results;
-    }
-
-    private static IEnumerable<IEnumerable<T>> Partition(List<T> source, int partitionSize)
-    {
-        for (int i = 0; i < source.Count; i += partitionSize)
-        {
-            yield return source.Skip(i).Take(partitionSize);
-        }
     }
 }
