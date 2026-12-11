@@ -19,6 +19,7 @@ public sealed class CliArgumentParser : ICliArgumentParser
     public CliOptions Parse(string[] args)
     {
         var options = new CliOptions();
+        var projectPathGiven = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -59,43 +60,92 @@ public sealed class CliArgumentParser : ICliArgumentParser
             }
 
             // Handle options with values
-            else if ((arg == "-p" || arg == "--path") && i + 1 < args.Length)
+            else if (arg == "-p" || arg == "--path")
             {
-                options.ProjectPath = args[++i];
-            }
-            else if ((arg == "-o" || arg == "--output") && i + 1 < args.Length)
-            {
-                options.OutputPath = args[++i];
-            }
-            else if ((arg == "-f" || arg == "--format") && i + 1 < args.Length)
-            {
-                options.OutputFormat = args[++i];
-            }
-            else if (arg == "--generators" && i + 1 < args.Length)
-            {
-                var generators = args[++i].Split(',', StringSplitOptions.TrimEntries);
-                options.GeneratorTypes.AddRange(generators);
-            }
-            else if ((arg == "-n" || arg == "--namespace") && i + 1 < args.Length)
-            {
-                options.NamespaceOverride = args[++i];
-            }
-            else if ((arg == "-c" || arg == "--config") && i + 1 < args.Length)
-            {
-                options.ConfigFile = args[++i];
-            }
-            else if (arg == "--parallelism" && i + 1 < args.Length)
-            {
-                if (int.TryParse(args[++i], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var degree))
+                if (NextValue() is { } path)
                 {
-                    options.DegreeOfParallelism = Math.Max(1, degree);
+                    options.ProjectPath = path;
+                    projectPathGiven = true;
+                }
+            }
+            else if (arg == "-o" || arg == "--output")
+            {
+                if (NextValue() is { } output)
+                {
+                    options.OutputPath = output;
+                }
+            }
+            else if (arg == "-f" || arg == "--format")
+            {
+                if (NextValue() is { } format)
+                {
+                    options.OutputFormat = format;
+                }
+            }
+            else if (arg == "--generators")
+            {
+                if (NextValue() is { } generatorList)
+                {
+                    var generators = generatorList.Split(',', StringSplitOptions.TrimEntries);
+                    options.GeneratorTypes.AddRange(generators);
+                }
+            }
+            else if (arg == "-n" || arg == "--namespace")
+            {
+                if (NextValue() is { } ns)
+                {
+                    options.NamespaceOverride = ns;
+                }
+            }
+            else if (arg == "-c" || arg == "--config")
+            {
+                if (NextValue() is { } configFile)
+                {
+                    options.ConfigFile = configFile;
+                }
+            }
+            else if (arg == "--parallelism")
+            {
+                if (NextValue() is { } parallelism)
+                {
+                    if (int.TryParse(parallelism, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var degree))
+                    {
+                        options.DegreeOfParallelism = Math.Max(1, degree);
+                    }
+                    else
+                    {
+                        options.ParseErrors.Add($"Invalid integer for --parallelism: '{parallelism}'");
+                    }
                 }
             }
 
+            // Any other dash-prefixed token is a typo or unsupported option
+            else if (arg.StartsWith("-"))
+            {
+                options.ParseErrors.Add($"Unknown option '{arg}'");
+            }
+
             // Positional argument: project path
-            else if (!arg.StartsWith("-") && string.IsNullOrEmpty(options.ProjectPath))
+            else if (!projectPathGiven)
             {
                 options.ProjectPath = arg;
+                projectPathGiven = true;
+            }
+            else
+            {
+                options.ParseErrors.Add($"Unexpected argument '{arg}'");
+            }
+
+            // Consumes the token after the current option. Records an error and returns null when there is none.
+            string? NextValue()
+            {
+                if (i + 1 < args.Length)
+                {
+                    return args[++i];
+                }
+
+                options.ParseErrors.Add($"Option '{arg}' requires a value");
+                return null;
             }
         }
 
@@ -129,7 +179,7 @@ OPTIONS:
     --verbose                   Enable verbose logging output
     --dry-run                   Analyze without writing files
     --validate-only             Validate configuration without generation
-		--stats Display statistics about entities, properties, and generation metrics
+    --stats                     Display statistics about entities, properties, and generation metrics
     --generate-dtos             Generate DTOs alongside other artifacts
     --no-recursive              Don't search subdirectories
 
@@ -148,7 +198,7 @@ EXAMPLES:
 
     public IEnumerable<string> Validate(CliOptions options)
     {
-        var errors = new List<string>();
+        var errors = new List<string>(options.ParseErrors);
 
         if (!Directory.Exists(options.ProjectPath))
         {

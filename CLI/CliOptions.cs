@@ -92,4 +92,12 @@ public sealed class CliOptions
     /// Parallel execution degree of freedom. Default is environment processor count.
     /// </summary>
     public int DegreeOfParallelism     { get; set; } = Environment.ProcessorCount;
+
+    /// <summary>
+    /// Problems found while parsing arguments: unknown options, value options without a value,
+    /// non-integer values for integer options, and extra positional arguments. Empty when the
+    /// command line parsed cleanly. The offending input is skipped, so these entries are reported
+    /// by <see cref="ICliArgumentParser.Validate"/> rather than applied.
+    /// </summary>
+    public List<string> ParseErrors    { get; set; } = new();
 }
