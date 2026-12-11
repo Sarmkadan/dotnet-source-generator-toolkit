@@ -8,37 +8,70 @@
 namespace DotNetSourceGeneratorToolkit.Caching;
 
 /// <summary>
-/// In-memory implementation of cache with automatic expiration support.
+/// In-memory implementation of cache with automatic expiration support and a bounded size.
+/// When the entry limit is exceeded, the least recently used entry is evicted.
 /// Thread-safe for concurrent access from multiple generation tasks.
 /// </summary>
 public sealed class MemoryCache : ICache
 {
-    private readonly Dictionary<string, CacheEntry> _cache = new();
+    // Default expiration: 1 hour
+    private static readonly TimeSpan DefaultExpiration = TimeSpan.FromHours(1);
+
+    // Expired entries are purged on Set at most once per this interval
+    private static readonly TimeSpan PurgeInterval = TimeSpan.FromMinutes(1);
+
+    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _index = new();
+    // Most recently used entry is at the front, least recently used at the back
+    private readonly LinkedList<CacheEntry> _lruOrder = new();
     private readonly object _lock = new();
+    private readonly int _maxEntries;
+    private readonly TimeProvider _timeProvider;
+    private DateTimeOffset _lastPurge;
     private int _hitCount = 0;
     private int _missCount = 0;
 
-    // Default expiration: 1 hour
-    private static readonly TimeSpan DefaultExpiration = TimeSpan.FromHours(1);
+    /// <summary>
+    /// Creates a new in-memory cache.
+    /// </summary>
+    /// <param name="maxEntries">Maximum number of entries kept. Inserting beyond this evicts the least recently used entry. Must be at least 1.</param>
+    /// <param name="timeProvider">Clock used to evaluate expiration. Defaults to <see cref="TimeProvider.System"/>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxEntries"/> is less than 1.</exception>
+    public MemoryCache(int maxEntries = 10_000, TimeProvider? timeProvider = null)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxEntries, 1);
+
+        _maxEntries = maxEntries;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _lastPurge = _timeProvider.GetUtcNow();
+    }
 
     public bool TryGet<T>(string key, out T? value)
     {
         lock (_lock)
         {
-            if (_cache.TryGetValue(key, out var entry))
+            if (_index.TryGetValue(key, out var node))
             {
                 // Check if entry has expired
-                if (entry.ExpiresAt.HasValue && DateTime.UtcNow > entry.ExpiresAt)
+                if (IsExpired(node.Value, _timeProvider.GetUtcNow()))
                 {
-                    _cache.Remove(key);
+                    RemoveNode(node);
                     value = default;
                     _missCount++;
                     return false;
                 }
 
-                _hitCount++;
-                value = (T?)entry.Value;
-                return true;
+                // An entry stored under a different type is reported as a miss and left in place
+                if (node.Value.Value is T typed)
+                {
+                    MoveToFront(node);
+                    _hitCount++;
+                    value = typed;
+                    return true;
+                }
+
+                _missCount++;
+                value = default;
+                return false;
             }
 
             _missCount++;
@@ -54,16 +87,39 @@ public sealed class MemoryCache : ICache
 
         lock (_lock)
         {
+            var now = _timeProvider.GetUtcNow();
             var expiresAt = expiration.HasValue
-                ? DateTime.UtcNow.Add(expiration.Value)
-                : DateTime.UtcNow.Add(DefaultExpiration);
+                ? now.Add(expiration.Value)
+                : now.Add(DefaultExpiration);
 
-            _cache[key] = new CacheEntry
+            var entry = new CacheEntry
             {
+                Key = key,
                 Value = value,
                 ExpiresAt = expiresAt,
-                CreatedAt = DateTime.UtcNow,
+                CreatedAt = now,
             };
+
+            if (_index.TryGetValue(key, out var existing))
+            {
+                existing.Value = entry;
+                MoveToFront(existing);
+            }
+            else
+            {
+                _index[key] = _lruOrder.AddFirst(entry);
+            }
+
+            if (now - _lastPurge >= PurgeInterval)
+            {
+                PurgeExpired(now);
+                _lastPurge = now;
+            }
+
+            while (_index.Count > _maxEntries)
+            {
+                RemoveNode(_lruOrder.Last!);
+            }
         }
     }
 
@@ -71,13 +127,13 @@ public sealed class MemoryCache : ICache
     {
         lock (_lock)
         {
-            if (!_cache.TryGetValue(key, out var entry))
+            if (!_index.TryGetValue(key, out var node))
                 return false;
 
             // Check expiration
-            if (entry.ExpiresAt.HasValue && DateTime.UtcNow > entry.ExpiresAt)
+            if (IsExpired(node.Value, _timeProvider.GetUtcNow()))
             {
-                _cache.Remove(key);
+                RemoveNode(node);
                 return false;
             }
 
@@ -89,7 +145,11 @@ public sealed class MemoryCache : ICache
     {
         lock (_lock)
         {
-            return _cache.Remove(key);
+            if (!_index.TryGetValue(key, out var node))
+                return false;
+
+            RemoveNode(node);
+            return true;
         }
     }
 
@@ -97,7 +157,8 @@ public sealed class MemoryCache : ICache
     {
         lock (_lock)
         {
-            _cache.Clear();
+            _index.Clear();
+            _lruOrder.Clear();
             _hitCount = 0;
             _missCount = 0;
         }
@@ -108,25 +169,17 @@ public sealed class MemoryCache : ICache
         lock (_lock)
         {
             // Remove expired entries before calculating stats
-            var expiredKeys = _cache
-                .Where(e => e.Value.ExpiresAt.HasValue && DateTime.UtcNow > e.Value.ExpiresAt)
-                .Select(e => e.Key)
-                .ToList();
-
-            foreach (var key in expiredKeys)
-            {
-                _cache.Remove(key);
-            }
+            PurgeExpired(_timeProvider.GetUtcNow());
 
             // Estimate approximate size (naive calculation)
-            var sizeBytes = _cache.Sum(e =>
+            var sizeBytes = _lruOrder.Sum(e =>
                 (e.Key.Length * 2) + // UTF-16
-                (e.Value.Value?.ToString()?.Length * 2 ?? 0) + // Value size estimate
+                (e.Value?.ToString()?.Length * 2 ?? 0) + // Value size estimate
                 40); // Overhead per entry
 
             return new CacheStatistics
             {
-                EntryCount = _cache.Count,
+                EntryCount = _index.Count,
                 HitCount = _hitCount,
                 MissCount = _missCount,
                 ApproximateSizeBytes = sizeBytes,
@@ -134,10 +187,44 @@ public sealed class MemoryCache : ICache
         }
     }
 
+    private static bool IsExpired(CacheEntry entry, DateTimeOffset now)
+    {
+        return entry.ExpiresAt.HasValue && now > entry.ExpiresAt.Value;
+    }
+
+    // Must be called under _lock
+    private void MoveToFront(LinkedListNode<CacheEntry> node)
+    {
+        _lruOrder.Remove(node);
+        _lruOrder.AddFirst(node);
+    }
+
+    // Must be called under _lock
+    private void RemoveNode(LinkedListNode<CacheEntry> node)
+    {
+        _index.Remove(node.Value.Key);
+        _lruOrder.Remove(node);
+    }
+
+    // Must be called under _lock
+    private void PurgeExpired(DateTimeOffset now)
+    {
+        var node = _lruOrder.First;
+        while (node is not null)
+        {
+            var next = node.Next;
+            if (IsExpired(node.Value, now))
+                RemoveNode(node);
+
+            node = next;
+        }
+    }
+
     private class CacheEntry
     {
+        public string Key { get; set; } = string.Empty;
         public object? Value { get; set; }
-        public DateTime? ExpiresAt { get; set; }
-        public DateTime CreatedAt { get; set; }
+        public DateTimeOffset? ExpiresAt { get; set; }
+        public DateTimeOffset CreatedAt { get; set; }
     }
 }
