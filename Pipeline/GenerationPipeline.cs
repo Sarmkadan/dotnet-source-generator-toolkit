@@ -98,6 +98,7 @@ public sealed partial class GenerationPipeline
                 .Where(r => requestedGenerators is null || requestedGenerators.Contains(r.GeneratorType))
                 .ToList();
             result.GeneratedFiles = generationResults.Count;
+            result.GenerationResults = generationResults;
 
             LoggerMessages.CodeGenerationCompleted(_logger, generationResults.Count);
 
@@ -268,6 +269,13 @@ public sealed class PipelineResult
     /// Gets or sets the number of files generated.
     /// </summary>
     public int GeneratedFiles { get; set; }
+
+    /// <summary>
+    /// Gets the generation results after generator filtering, whether or not they were written
+    /// (dry runs and runs without an output path still populate them). Empty when the run stopped
+    /// before generation, for example because analysis failed or no entities were found.
+    /// </summary>
+    public List<GenerationResult> GenerationResults { get; set; } = new();
 
     /// <summary>
     /// Gets or sets the number of files written.

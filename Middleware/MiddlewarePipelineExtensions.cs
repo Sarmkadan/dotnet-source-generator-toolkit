@@ -3,6 +3,26 @@ namespace DotNetSourceGeneratorToolkit.Middleware;
 public static class MiddlewarePipelineExtensions
 {
     /// <summary>
+    /// Registers the standard CLI chain: <see cref="ErrorHandlingMiddleware"/>, <see cref="LoggingMiddleware"/>,
+    /// <see cref="ValidationMiddleware"/>, then the terminal <see cref="GenerationMiddleware"/>.
+    /// The order is significant: <see cref="ValidationMiddleware"/> reads the generation results after calling next,
+    /// and error handling must wrap the rest of the chain to catch failures from it.
+    /// </summary>
+    /// <param name="pipeline">The middleware pipeline.</param>
+    /// <returns>The middleware pipeline.</returns>
+    /// <exception cref="ArgumentNullException">Thrown if <paramref name="pipeline"/> is null.</exception>
+    public static IMiddlewarePipeline UseGenerationPipeline(this IMiddlewarePipeline pipeline)
+    {
+        ArgumentNullException.ThrowIfNull(pipeline);
+
+        return pipeline
+            .Use<ErrorHandlingMiddleware>()
+            .Use<LoggingMiddleware>()
+            .Use<ValidationMiddleware>()
+            .Use<GenerationMiddleware>();
+    }
+
+    /// <summary>
     /// Adds a middleware to the pipeline if the specified condition is true.
     /// </summary>
     /// <param name="pipeline">The middleware pipeline.</param>

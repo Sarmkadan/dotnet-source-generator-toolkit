@@ -14,6 +14,7 @@ using DotNetSourceGeneratorToolkit.Formatters;
 using DotNetSourceGeneratorToolkit.Infrastructure;
 using DotNetSourceGeneratorToolkit.Integration;
 using DotNetSourceGeneratorToolkit.Middleware;
+using DotNetSourceGeneratorToolkit.Pipeline;
 using DotNetSourceGeneratorToolkit.Repositories;
 using DotNetSourceGeneratorToolkit.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -113,7 +114,8 @@ class Program
 
             // Scoped services (e.g. IMiddlewarePipeline) must be resolved from a scope, not the root provider.
             await using var scope = provider.CreateAsyncScope();
-            var middlewarePipeline = scope.ServiceProvider.GetRequiredService<IMiddlewarePipeline>();
+            var middlewarePipeline = scope.ServiceProvider.GetRequiredService<IMiddlewarePipeline>()
+                .UseGenerationPipeline();
 
             await middlewarePipeline.ExecuteAsync(context).WaitAsync(cancellation.Token);
 
@@ -232,7 +234,7 @@ class Program
         Console.WriteLine(output);
     }
 
-    static IServiceCollection ConfigureServices()
+    internal static IServiceCollection ConfigureServices()
     {
         var services = new ServiceCollection();
 
@@ -248,6 +250,11 @@ class Program
         services.AddSingleton<IFormatterFactory, FormatterFactory>();
         services.AddScoped<IWebhookService, WebhookService>();
         services.AddScoped<IMiddlewarePipeline, MiddlewarePipeline>();
+        services.AddTransient<ErrorHandlingMiddleware>();
+        services.AddTransient<LoggingMiddleware>();
+        services.AddTransient<ValidationMiddleware>();
+        services.AddScoped<GenerationPipeline>();
+        services.AddTransient<GenerationMiddleware>();
         services.AddScoped(typeof(IBatchProcessor<>), typeof(BatchProcessor<>));
 
         // Register CLI services
